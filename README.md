@@ -1,3 +1,5 @@
+## AeroCycle
+
 **AeroCycle is a browser-based gas turbine cycle simulator and propulsion visualizer built for aerospace students, educators, and propulsion engineers.**
 
 Gas turbine cycle analysis is usually trapped in static textbook tables, fragile spreadsheets, or black-box calculators that hide the physics behind a single final number. AeroCycle turns those governing compressible-flow equations into live, interactive intuition—drag a slider for flight Mach number, altitude, or compressor pressure ratio and immediately watch the engine cutaway, Brayton $T\text{-}s$ diagram, nozzle choking state, and every substituted LaTeX equation update in real time.
@@ -50,7 +52,7 @@ Complexity is completely optional. Start with a textbook Ideal turbojet in a sin
 
 ### Use in Browser (Zero Install)
 
-Open the hosted app at **[AeroCycle](https://rvighneshk.github.io/aerocycle/)**—all physics calculations run client-side in TypeScript with no backend required.
+Open the hosted app at **[AeroCycle](https://rvighneshk.github.io/aerocycle/)**, all physics calculations run client-side in TypeScript with no backend required.
 
 ### Run Locally with Docker (No Local Node Required)
 
