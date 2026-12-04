@@ -10,8 +10,8 @@
   <a href="https://rvighneshk.github.io/aerocycle/">
     <img src="https://img.shields.io/badge/Live%20Demo-Launch%20App-38BDF8?style=flat-square" alt="Live Demo" />
   </a>
-  <a href="https://github.com/rvighneshk/aerocycle/actions">
-    <img src="https://img.shields.io/github/actions/workflow/status/rvighneshk/aerocycle/ci.yml?style=flat-square&label=Build%20%26%20Test" alt="GitHub Actions Build & Test" />
+  <a href="https://github.com/rvighneshk/aerocycle/actions/workflows/deploy.yml">
+    <img src="https://img.shields.io/github/actions/workflow/status/rvighneshk/aerocycle/deploy.yml?style=flat-square&label=Build%20%26%20Deploy" alt="GitHub Actions Build & Deploy" />
   </a>
   <img src="https://img.shields.io/badge/Vitest-81%20passing-10B981?style=flat-square&logo=vitest&logoColor=white" alt="Vitest 81 passing" />
   <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Ready" />
@@ -22,9 +22,9 @@
 
 **AeroCycle is a browser-based gas turbine cycle simulator and propulsion visualizer built for aerospace students, educators, and propulsion engineers.**
 
-Gas turbine cycle analysis is usually trapped in static textbook tables, fragile spreadsheets, or black-box calculators that hide the physics behind a single final number. AeroCycle turns those governing compressible-flow equations into live, interactive intuition—drag a slider for flight Mach number, altitude, or compressor pressure ratio and immediately watch the engine cutaway, Brayton $T\text{-}s$ diagram, nozzle choking state, and every substituted LaTeX equation update at 60 fps.
+Gas turbine cycle analysis is usually trapped in static textbook tables, fragile spreadsheets, or black-box calculators that hide the physics behind a single final number. AeroCycle turns those governing compressible-flow equations into live, interactive intuition—drag a slider for flight Mach number, altitude, or compressor pressure ratio and immediately watch the engine cutaway, Brayton $T\text{-}s$ diagram, nozzle choking state, and every substituted LaTeX equation update in real time.
 
-Complexity is completely optional. Start with a textbook Ideal turbojet in a single click to build physical intuition, or expand the efficiency drawer to explore real polytropic turbomachinery losses, distinct cold/hot gas properties, convergent vs. adapted C-D nozzles, core afterburners, and full parametric trade studies.
+Complexity is completely optional. Start with a textbook Ideal turbojet in a single click to build physical intuition, or expand the efficiency drawer to explore real isentropic/polytropic turbomachinery losses, distinct cold/hot gas properties, convergent vs. adapted C-D nozzles, core afterburners, and parametric trade studies.
 
 > **🚀 [Launch AeroCycle Live →](https://rvighneshk.github.io/aerocycle/)** — runs directly in your browser with zero installation.
 
@@ -36,7 +36,7 @@ Complexity is completely optional. Start with a textbook Ideal turbojet in a sin
   <tr>
     <td width="50%" align="center">
       <strong>Station-by-Station Cycle Verification</strong><br/>
-      <sub>Inspect every ARP 755 station on an adaptive cutaway with real-time KPIs for Thrust, TSFC, and efficiencies.</sub><br/><br/>
+      <sub>Inspect every ARP 755 station on an adaptive cutaway with real-time KPIs for Specific Thrust, TSFC, and efficiencies.</sub><br/><br/>
       <img src="./docs/media/cycle-analyzer.png" alt="AeroCycle Cycle Analyzer and Engine Cutaway" width="100%" />
     </td>
     <td width="50%" align="center">
@@ -53,16 +53,16 @@ Complexity is completely optional. Start with a textbook Ideal turbojet in a sin
     </td>
     <td width="50%" align="center">
       <strong>Afterburners, Choked Nozzles &amp; Live LaTeX</strong><br/>
-      <sub>Toggle wet reheat, compare convergent shock-diamond choking vs. adapted C-D nozzles, and audit every substituted KaTeX equation.</sub><br/><br/>
+      <sub>Toggle wet reheat, compare convergent choked nozzles vs. adapted C-D nozzles, and inspect every substituted KaTeX equation.</sub><br/><br/>
       <img src="./docs/media/station-katex.png" alt="Station Inspector with Symbolic and Substituted KaTeX Derivations" width="100%" />
     </td>
   </tr>
 </table>
 
-### Supported Configurations & Presets
+### Supported Configurations & Features
 
 - **4 Engine Architectures:** Dry Turbojet, Afterburning (Wet) Turbojet, Separate-Exhaust Dry Turbofan, and Separate-Exhaust Turbofan with Core Afterburner.
-- **3 Classic Engine Presets:** *Concorde Olympus 593* (Mach 2.0 supercruise turbojet), *CFM56* (high-bypass subsonic airliner turbofan), and *F100* (low-bypass afterburning fighter engine).
+- **Classic Engine Presets:** Load built-in reference operating points directly from the header preset menu.
 - **ISA Standard Atmosphere (0–20 km):** Automatic troposphere + lower stratosphere calculation with $\Delta T_{\text{ISA}}$ hot/cold-day shifts and manual $T_a / P_a$ overrides.
 - **One-Click Report Export:** Download a formatted Markdown engineering summary of the active design point and station table.
 
@@ -72,7 +72,7 @@ Complexity is completely optional. Start with a textbook Ideal turbojet in a sin
 
 ### Use in Browser (Zero Install)
 
-Open the hosted app at **[https://rvighneshk.github.io/aerocycle/](https://<YOUR_USERNAME>.github.io/<REPO_NAME>/)**—all physics calculations run client-side in TypeScript with no backend required.
+Open the hosted app at **[https://rvighneshk.github.io/aerocycle/](https://rvighneshk.github.io/aerocycle/)**—all physics calculations run client-side in TypeScript with no backend required.
 
 ### Run Locally with Docker (No Local Node Required)
 
@@ -108,7 +108,7 @@ On Windows PowerShell, you can also use the included [`aero.ps1`](./aero.ps1) wr
 
 ### Units
 
-The physics kernel operates internally in strict **SI units** ($\text{K}$, $\text{Pa}$, $\text{m/s}$, $\text{J/(kg}\cdot\text{K)}$, $\text{N}\cdot\text{s/kg}$, $\text{mg/(N}\cdot\text{s)}$). You can switch the UI between **SI** and **Imperial** ($\text{ft}$, $^{\circ}\text{R}$, $\text{psia}$, $\text{ft/s}$, $\text{lbf/(lbm/s)}$, $\text{lbm/(lbf}\cdot\text{h)}$) at any time from the top bar.
+The physics kernel operates internally in strict **SI units** ($\text{K}$, $\text{Pa}$, $\text{m/s}$, $\text{J/(kg}\cdot\text{K)}$, $\text{N}\cdot\text{s/kg}$, $\text{mg/(N}\cdot\text{s)}$). You can switch the UI between **SI** and **Imperial** at any time from the top bar.
 
 ### Station Numbering (SAE ARP 755 / AS755)
 
@@ -118,13 +118,13 @@ AeroCycle follows the aerospace standard **SAE ARP 755 (AS755)** station convent
 | :--- | :--- | :--- |
 | **`a` / `0`** | Ambient / Free Stream | `a` |
 | **`2`** | Diffuser / Inlet Exit | `2` |
-| **`13`** | Fan Exit *(Turbofan bypass)* | `2f` / `13` |
+| **`13`** | Fan Exit *(Turbofan bypass)* | `f` |
 | **`3`** | Compressor Exit | `3` |
 | **`4`** | Combustor Exit / Turbine Inlet | `4` |
 | **`5`** | Turbine Exit | `5` |
-| **`6`** | Afterburner Exit *(Wet mode)* | `6` / `7` |
-| **`9`** | Core Nozzle Exit | `e` / `7` |
-| **`19`** | Fan Nozzle Exit *(Turbofan bypass)* | `ef` / `19` |
+| **`6`** | Afterburner Exit *(Wet mode)* | `6` |
+| **`9`** | Core Nozzle Exit | `7` |
+| **`19`** | Fan Nozzle Exit *(Turbofan bypass)* | `ef` |
 
 ### Textbook Validation Benchmarks
 
@@ -152,6 +152,7 @@ The UI-agnostic physics kernel (`src/engine/`) is verified by **81 automated Vit
 
 ```text
 aerocycle/
+├── .github/workflows/deploy.yml    # GitHub Actions test & GitHub Pages deployment
 ├── Dockerfile & docker-compose.yml # Isolated node:22-alpine dev & test environment
 ├── aero.ps1                        # Windows PowerShell Docker wrapper
 ├── docs/media/                     # README screenshots & visual assets
@@ -187,7 +188,7 @@ aerocycle/
 
 ## Contributing & Bug Reports
 
-Spotted a thermodynamic edge case, want to add another engine architecture (e.g., mixed-exhaust turbofan, ramjet, or turboprop), or have a UI idea?
+Spotted a thermodynamic edge case or have a UI idea?
 
 - Open an issue with the exact operating point (engine config, flight conditions, and expected textbook value) so it can be reproduced and added to `src/engine/solver.test.ts`.
 - Pull requests are welcome—please run `./aero.ps1 test` and `./aero.ps1 lint` (or the equivalent `docker compose run` commands) before submitting.
@@ -196,4 +197,4 @@ Spotted a thermodynamic edge case, want to add another engine architecture (e.g.
 
 ## License
 
-AeroCycle is released under the **MIT License**. See [`LICENSE`](./LICENSE) for full details.
+AeroCycle is released under the **MIT License**. See [LICENSE](./LICENSE) for full details.
