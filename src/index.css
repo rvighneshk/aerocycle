@@ -1,0 +1,110 @@
+@import 'tailwindcss';
+@import 'katex/dist/katex.min.css';
+
+/* AeroCycle — Dark Avionics / Test-Cell Telemetry Design System (spec §5) */
+@theme {
+  --font-sans: 'Manrope', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-obsidian: #0b0f17;
+  --color-panel: #111827;
+  --color-panel-elevated: #161f30;
+  --color-panel-border: #1f2937;
+  --color-ink: #f3f4f6;
+  --color-ink-muted: #9ca3af;
+  --color-cold: #38bdf8;
+  --color-compression: #f59e0b;
+  --color-combustion: #f97316;
+  --color-afterburner: #ef4444;
+  --color-nominal: #10b981;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  background-color: var(--color-obsidian);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+/* Subtle engineering reticle / CAD grid for main workspace canvas */
+.telemetry-grid {
+  background-color: var(--color-obsidian);
+  background-image:
+    linear-gradient(to right, rgba(31, 41, 55, 0.32) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(31, 41, 55, 0.32) 1px, transparent 1px);
+  background-size: 32px 32px;
+}
+
+/* Tabular numerals helper for zero horizontal jitter on live telemetry */
+.tabular-telemetry {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Precision range sliders */
+input[type='range'].aero-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 4px;
+  border-radius: 9999px;
+  background: #1f2937;
+  outline: none;
+  cursor: pointer;
+}
+
+input[type='range'].aero-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--slider-accent, #38bdf8);
+  border: 2px solid #0b0f17;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+input[type='range'].aero-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+  box-shadow: 0 0 0 4px rgba(56, 189, 248, 0.18);
+}
+
+input[type='range'].aero-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: var(--slider-accent, #38bdf8);
+  border: 2px solid #0b0f17;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.14);
+  transition: transform 120ms ease, box-shadow 120ms ease;
+}
+
+/* Subtle dark scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: #0b0f17;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #1f2937;
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #374151;
+}
+
+/* KaTeX theme alignment */
+.katex {
+  color: #f3f4f6;
+  font-size: 1.02em;
+}

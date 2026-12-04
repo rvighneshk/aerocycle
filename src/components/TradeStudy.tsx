@@ -1,0 +1,579 @@
+import { useMemo, useState } from 'react';
+import { Crosshair, SlidersHorizontal, Sparkles } from 'lucide-react';
+import {
+  runParametricSweep,
+  SWEEP_DEFAULTS,
+  type EngineInputs,
+  type SweepParameter,
+  type SweepPoint,
+} from '../engine';
+import {
+  fmtPercent,
+  fmtSpecificThrust,
+  fmtTsfc,
+  type DisplayMode,
+  type UnitSystem,
+} from '../utils/units';
+
+interface TradeStudyProps {
+  inputs: EngineInputs;
+  displayMode: DisplayMode;
+  unitSystem: UnitSystem;
+  onApplyValue: (param: SweepParameter, value: number) => void;
+}
+
+const W = 560;
+const H = 250;
+const PAD = { top: 18, right: 70, bottom: 36, left: 70 };
+const PW = W - PAD.left - PAD.right;
+const PH = H - PAD.top - PAD.bottom;
+
+function niceTicks(min: number, max: number, count = 5): number[] {
+  const span = max - min;
+  if (!(span > 0)) return [min];
+  const raw = span / (count - 1);
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const norm = raw / mag;
+  const step = (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag;
+  const start = Math.ceil(min / step) * step;
+  const ticks: number[] = [];
+  for (let v = start; v <= max + step * 0.001; v += step) ticks.push(Number(v.toFixed(6)));
+  return ticks;
+}
+
+function makePath(pts: { x: number; y: number }[]): string {
+  return pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
+}
+
+function fmtX(param: SweepParameter, x: number): string {
+  if (param === 'Tt4') return `${Math.round(x)} K`;
+  if (param === 'mach0') return x.toFixed(2);
+  return x.toFixed(1);
+}
+
+export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: TradeStudyProps) {
+  const [param, setParam] = useState<SweepParameter>('piC');
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+
+  const effectiveParam: SweepParameter =
+    param === 'bypassRatio' && inputs.engineType !== 'turbofan' ? 'piC' : param;
+
+  const meta = SWEEP_DEFAULTS[effectiveParam];
+
+  const sweep = useMemo(() => {
+    const mode = displayMode === 'ideal' ? 'ideal' : 'real';
+    return runParametricSweep(
+      { ...inputs, mode },
+      { parameter: effectiveParam, min: meta.min, max: meta.max, steps: meta.steps },
+    );
+  }, [inputs, displayMode, effectiveParam, meta.min, meta.max, meta.steps]);
+
+  const valid = sweep.validPoints;
+  const currentX = inputs[effectiveParam];
+
+  const xMin = meta.min;
+  const xMax = meta.max;
+  const sx = (x: number) => PAD.left + ((x - xMin) / (xMax - xMin)) * PW;
+
+  // Chart 1 scales: Specific Thrust (left) & TSFC (right)
+  const thrustDomain = useMemo(() => {
+    if (valid.length === 0) return { min: 0, max: 1000 };
+    const vals = valid.map((p) => p.specificThrust);
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    const pad = Math.max(20, (max - min) * 0.12);
+    return { min: Math.max(0, min - pad), max: max + pad };
+  }, [valid]);
+
+  const tsfcDomain = useMemo(() => {
+    if (valid.length === 0) return { min: 0, max: 5e-5 };
+    const vals = valid.map((p) => p.tsfc);
+    const min = Math.min(...vals);
+    const max = Math.max(...vals);
+    const pad = Math.max(1e-6, (max - min) * 0.12);
+    return { min: Math.max(0, min - pad), max: max + pad };
+  }, [valid]);
+
+  const syThrust = (v: number) =>
+    PAD.top + PH - ((v - thrustDomain.min) / (thrustDomain.max - thrustDomain.min)) * PH;
+  const syTsfc = (v: number) =>
+    PAD.top + PH - ((v - tsfcDomain.min) / (tsfcDomain.max - tsfcDomain.min)) * PH;
+  const syEff = (v: number) => PAD.top + PH - Math.min(1, Math.max(0, v)) * PH;
+
+  const xTicks = useMemo(() => niceTicks(xMin, xMax, 6), [xMin, xMax]);
+  const thrustTicks = useMemo(
+    () => niceTicks(thrustDomain.min, thrustDomain.max, 5),
+    [thrustDomain.min, thrustDomain.max],
+  );
+  const tsfcTicks = useMemo(
+    () => niceTicks(tsfcDomain.min, tsfcDomain.max, 5),
+    [tsfcDomain.min, tsfcDomain.max],
+  );
+  const effTicks = [0, 0.25, 0.5, 0.75, 1];
+
+  const hovered: SweepPoint | null =
+    hoverIdx !== null && valid[hoverIdx] ? valid[hoverIdx] : null;
+
+  const thrustUnit = fmtSpecificThrust(0, unitSystem).unit;
+  const tsfcUnit = fmtTsfc(0, unitSystem).unit;
+
+  const availableParams: SweepParameter[] =
+    inputs.engineType === 'turbofan'
+      ? ['piC', 'mach0', 'Tt4', 'bypassRatio']
+      : ['piC', 'mach0', 'Tt4'];
+
+  const handleSvgMove = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (valid.length === 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const relX = ((e.clientX - rect.left) / rect.width) * W;
+    const xVal = xMin + ((relX - PAD.left) / PW) * (xMax - xMin);
+    let best = 0;
+    let bestDist = Infinity;
+    valid.forEach((pt, idx) => {
+      const d = Math.abs(pt.x - xVal);
+      if (d < bestDist) {
+        bestDist = d;
+        best = idx;
+      }
+    });
+    setHoverIdx(best);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Sweep Parameter Bar */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-panel-border bg-panel px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-ink">
+            <SlidersHorizontal className="h-3.5 w-3.5 text-cold" />
+            Sweep Parameter
+          </span>
+          <div className="inline-flex flex-wrap rounded-md border border-panel-border bg-obsidian p-0.5 text-xs">
+            {availableParams.map((p) => {
+              const m = SWEEP_DEFAULTS[p];
+              const active = effectiveParam === p;
+              return (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => {
+                    setParam(p);
+                    setHoverIdx(null);
+                  }}
+                  className={`rounded px-2.5 py-1 font-medium transition-colors ${
+                    active ? 'bg-cold/15 text-cold ring-1 ring-cold/40' : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {m.symbol} · {m.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <span className="text-[11px] text-ink-muted">
+          Click any point on either chart to apply that {meta.symbol} to the live engine
+        </span>
+      </section>
+
+      {/* Optimum Design Point Cards */}
+      <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
+        {[
+          {
+            title: 'Max Specific Thrust',
+            pt: sweep.optMaxThrust,
+            metric: sweep.optMaxThrust
+              ? `${fmtSpecificThrust(sweep.optMaxThrust.specificThrust, unitSystem).value} ${fmtSpecificThrust(sweep.optMaxThrust.specificThrust, unitSystem).unit}`
+              : '—',
+            accent: 'text-cold border-cold/40 bg-cold/10',
+          },
+          {
+            title: 'Minimum TSFC',
+            pt: sweep.optMinTsfc,
+            metric: sweep.optMinTsfc
+              ? `${fmtTsfc(sweep.optMinTsfc.tsfc, unitSystem).value} ${fmtTsfc(sweep.optMinTsfc.tsfc, unitSystem).unit}`
+              : '—',
+            accent: 'text-compression border-compression/40 bg-compression/10',
+          },
+          {
+            title: 'Peak Overall Efficiency',
+            pt: sweep.optMaxEtaO,
+            metric: sweep.optMaxEtaO ? fmtPercent(sweep.optMaxEtaO.etaO) : '—',
+            accent: 'text-nominal border-nominal/40 bg-nominal/10',
+          },
+        ].map((card) => (
+          <div
+            key={card.title}
+            className="flex items-center justify-between gap-3 rounded-lg border border-panel-border bg-panel px-3.5 py-3"
+          >
+            <div>
+              <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                <Sparkles className="h-3 w-3 text-nominal" />
+                {card.title}
+              </div>
+              <div className="tabular-telemetry mt-1 text-lg font-semibold text-ink">{card.metric}</div>
+              <div className="tabular-telemetry text-[11px] text-ink-muted">
+                {card.pt ? `at ${meta.symbol} = ${fmtX(effectiveParam, card.pt.x)}` : 'No valid point in range'}
+              </div>
+            </div>
+            {card.pt && (
+              <button
+                type="button"
+                onClick={() => onApplyValue(effectiveParam, Number(card.pt!.x.toFixed(3)))}
+                className={`shrink-0 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold transition-opacity hover:opacity-90 ${card.accent}`}
+              >
+                Apply
+              </button>
+            )}
+          </div>
+        ))}
+      </section>
+
+      {/* Dual Scientific Plots */}
+      <section className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        {/* Plot 1: Specific Thrust & TSFC */}
+        <div className="rounded-lg border border-panel-border bg-panel p-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
+              Specific Thrust &amp; TSFC vs. <span className="normal-case">{meta.symbol}</span>
+            </h3>
+            <div className="flex items-center gap-3 text-[11px] text-ink-muted">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-[2px] w-3 bg-cold" />
+                F/ṁₐ
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-[2px] w-3 bg-compression" />
+                TSFC
+              </span>
+            </div>
+          </div>
+
+          <div className="relative overflow-hidden rounded-md border border-panel-border bg-obsidian/90">
+            <svg
+              viewBox={`0 0 ${W} ${H}`}
+              className="h-[250px] w-full cursor-crosshair select-none"
+              onMouseMove={handleSvgMove}
+              onMouseLeave={() => setHoverIdx(null)}
+              onClick={() => hovered && onApplyValue(effectiveParam, Number(hovered.x.toFixed(3)))}
+            >
+              {/* Grid */}
+              <g stroke="#1F2937" strokeWidth="1">
+                {thrustTicks.map((t) => (
+                  <line key={`gt-${t}`} x1={PAD.left} y1={syThrust(t)} x2={PAD.left + PW} y2={syThrust(t)} opacity="0.55" />
+                ))}
+                {xTicks.map((x) => (
+                  <line key={`gx-${x}`} x1={sx(x)} y1={PAD.top} x2={sx(x)} y2={PAD.top + PH} opacity="0.4" />
+                ))}
+              </g>
+
+              {/* Current design point vertical line */}
+              {currentX >= xMin && currentX <= xMax && (
+                <line
+                  x1={sx(currentX)}
+                  y1={PAD.top}
+                  x2={sx(currentX)}
+                  y2={PAD.top + PH}
+                  stroke="#10B981"
+                  strokeWidth="1.2"
+                  strokeDasharray="4 3"
+                  opacity="0.75"
+                />
+              )}
+
+              {/* Curves */}
+              {valid.length > 1 && (
+                <>
+                  <path
+                    d={makePath(valid.map((p) => ({ x: sx(p.x), y: syThrust(p.specificThrust) })))}
+                    fill="none"
+                    stroke="#38BDF8"
+                    strokeWidth="2.2"
+                  />
+                  <path
+                    d={makePath(valid.map((p) => ({ x: sx(p.x), y: syTsfc(p.tsfc) })))}
+                    fill="none"
+                    stroke="#F59E0B"
+                    strokeWidth="2.2"
+                  />
+                </>
+              )}
+
+              {/* Hover crosshair */}
+              {hovered && (
+                <g>
+                  <line
+                    x1={sx(hovered.x)}
+                    y1={PAD.top}
+                    x2={sx(hovered.x)}
+                    y2={PAD.top + PH}
+                    stroke="#9CA3AF"
+                    strokeWidth="1"
+                    strokeDasharray="2 2"
+                  />
+                  <circle cx={sx(hovered.x)} cy={syThrust(hovered.specificThrust)} r="4" fill="#38BDF8" stroke="#0B0F17" strokeWidth="1.5" />
+                  <circle cx={sx(hovered.x)} cy={syTsfc(hovered.tsfc)} r="4" fill="#F59E0B" stroke="#0B0F17" strokeWidth="1.5" />
+                </g>
+              )}
+
+              {/* Axes */}
+              <g stroke="#374151" strokeWidth="1.2">
+                <line x1={PAD.left} y1={PAD.top} x2={PAD.left} y2={PAD.top + PH} />
+                <line x1={PAD.left + PW} y1={PAD.top} x2={PAD.left + PW} y2={PAD.top + PH} />
+                <line x1={PAD.left} y1={PAD.top + PH} x2={PAD.left + PW} y2={PAD.top + PH} />
+              </g>
+
+              {/* Left Y ticks (Specific Thrust) */}
+              <g fontFamily="JetBrains Mono, monospace" fontSize="9.5" fill="#38BDF8" textAnchor="end">
+                {thrustTicks.map((t) => (
+                  <text key={`yl-${t}`} x={PAD.left - 6} y={syThrust(t) + 3}>
+                    {fmtSpecificThrust(t, unitSystem).value}
+                  </text>
+                ))}
+              </g>
+
+              {/* Right Y ticks (TSFC) */}
+              <g fontFamily="JetBrains Mono, monospace" fontSize="9.5" fill="#F59E0B" textAnchor="start">
+                {tsfcTicks.map((t) => (
+                  <text key={`yr-${t}`} x={PAD.left + PW + 6} y={syTsfc(t) + 3}>
+                    {fmtTsfc(t, unitSystem).value}
+                  </text>
+                ))}
+              </g>
+
+              {/* Left Y-axis unit label (Specific Thrust) */}
+              <text
+                x={14}
+                y={PAD.top + PH / 2}
+                textAnchor="middle"
+                fontFamily="Manrope, sans-serif"
+                fontSize="10"
+                fontWeight="600"
+                fill="#38BDF8"
+                transform={`rotate(-90 14 ${PAD.top + PH / 2})`}
+              >
+                {thrustUnit}
+              </text>
+
+              {/* Right Y-axis unit label (TSFC) */}
+              <text
+                x={W - 14}
+                y={PAD.top + PH / 2}
+                textAnchor="middle"
+                fontFamily="Manrope, sans-serif"
+                fontSize="10"
+                fontWeight="600"
+                fill="#F59E0B"
+                transform={`rotate(90 ${W - 14} ${PAD.top + PH / 2})`}
+              >
+                {tsfcUnit}
+              </text>
+
+              {/* X ticks */}
+              <g fontFamily="JetBrains Mono, monospace" fontSize="9.5" fill="#9CA3AF" textAnchor="middle">
+                {xTicks.map((x) => (
+                  <text key={`x1-${x}`} x={sx(x)} y={PAD.top + PH + 14}>
+                    {effectiveParam === 'Tt4' ? Math.round(x) : Number(x.toFixed(1))}
+                  </text>
+                ))}
+              </g>
+
+              <text
+                x={PAD.left + PW / 2}
+                y={H - 6}
+                textAnchor="middle"
+                fontFamily="Manrope, sans-serif"
+                fontSize="10"
+                fill="#9CA3AF"
+              >
+                {meta.label} ({meta.symbol}{meta.unit ? `, ${meta.unit}` : ''})
+              </text>
+            </svg>
+          </div>
+        </div>
+
+        {/* Plot 2: Efficiencies */}
+        <div className="rounded-lg border border-panel-border bg-panel p-4">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-ink">
+              Cycle Efficiencies vs. <span className="normal-case">{meta.symbol}</span>
+            </h3>
+            <div className="flex items-center gap-3 text-[11px] text-ink-muted">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-[2px] w-3 bg-combustion" />
+                <span>
+                  η<sub>th</sub>
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-[2px] w-3 bg-afterburner" />
+                <span>
+                  η<sub>p</sub>
+                </span>
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-[2px] w-3 bg-nominal" />
+                <span>
+                  η<sub>o</sub>
+                </span>
+              </span>
+            </div>
+          </div>
+
+          <div className="relative overflow-hidden rounded-md border border-panel-border bg-obsidian/90">
+            <svg
+              viewBox={`0 0 ${W} ${H}`}
+              className="h-[250px] w-full cursor-crosshair select-none"
+              onMouseMove={handleSvgMove}
+              onMouseLeave={() => setHoverIdx(null)}
+              onClick={() => hovered && onApplyValue(effectiveParam, Number(hovered.x.toFixed(3)))}
+            >
+              {/* Grid */}
+              <g stroke="#1F2937" strokeWidth="1">
+                {effTicks.map((e) => (
+                  <line key={`ge-${e}`} x1={PAD.left} y1={syEff(e)} x2={PAD.left + PW} y2={syEff(e)} opacity="0.55" />
+                ))}
+                {xTicks.map((x) => (
+                  <line key={`gx2-${x}`} x1={sx(x)} y1={PAD.top} x2={sx(x)} y2={PAD.top + PH} opacity="0.4" />
+                ))}
+              </g>
+
+              {/* Current design point vertical line */}
+              {currentX >= xMin && currentX <= xMax && (
+                <line
+                  x1={sx(currentX)}
+                  y1={PAD.top}
+                  x2={sx(currentX)}
+                  y2={PAD.top + PH}
+                  stroke="#10B981"
+                  strokeWidth="1.2"
+                  strokeDasharray="4 3"
+                  opacity="0.75"
+                />
+              )}
+
+              {/* Efficiency Curves */}
+              {valid.length > 1 && (
+                <>
+                  <path
+                    d={makePath(valid.filter((p) => Number.isFinite(p.etaTh)).map((p) => ({ x: sx(p.x), y: syEff(p.etaTh) })))}
+                    fill="none"
+                    stroke="#F97316"
+                    strokeWidth="2.1"
+                  />
+                  <path
+                    d={makePath(valid.filter((p) => Number.isFinite(p.etaP)).map((p) => ({ x: sx(p.x), y: syEff(p.etaP) })))}
+                    fill="none"
+                    stroke="#EF4444"
+                    strokeWidth="2.1"
+                  />
+                  <path
+                    d={makePath(valid.filter((p) => Number.isFinite(p.etaO)).map((p) => ({ x: sx(p.x), y: syEff(p.etaO) })))}
+                    fill="none"
+                    stroke="#10B981"
+                    strokeWidth="2.4"
+                  />
+                </>
+              )}
+
+              {/* Hover crosshair */}
+              {hovered && (
+                <g>
+                  <line
+                    x1={sx(hovered.x)}
+                    y1={PAD.top}
+                    x2={sx(hovered.x)}
+                    y2={PAD.top + PH}
+                    stroke="#9CA3AF"
+                    strokeWidth="1"
+                    strokeDasharray="2 2"
+                  />
+                  {Number.isFinite(hovered.etaTh) && (
+                    <circle cx={sx(hovered.x)} cy={syEff(hovered.etaTh)} r="3.8" fill="#F97316" stroke="#0B0F17" strokeWidth="1.4" />
+                  )}
+                  {Number.isFinite(hovered.etaP) && (
+                    <circle cx={sx(hovered.x)} cy={syEff(hovered.etaP)} r="3.8" fill="#EF4444" stroke="#0B0F17" strokeWidth="1.4" />
+                  )}
+                  {Number.isFinite(hovered.etaO) && (
+                    <circle cx={sx(hovered.x)} cy={syEff(hovered.etaO)} r="4" fill="#10B981" stroke="#0B0F17" strokeWidth="1.4" />
+                  )}
+                </g>
+              )}
+
+              {/* Axes */}
+              <g stroke="#374151" strokeWidth="1.2">
+                <line x1={PAD.left} y1={PAD.top} x2={PAD.left} y2={PAD.top + PH} />
+                <line x1={PAD.left} y1={PAD.top + PH} x2={PAD.left + PW} y2={PAD.top + PH} />
+              </g>
+
+              {/* Left Y ticks (%) */}
+              <g fontFamily="JetBrains Mono, monospace" fontSize="9.5" fill="#9CA3AF" textAnchor="end">
+                {effTicks.map((e) => (
+                  <text key={`ye-${e}`} x={PAD.left - 6} y={syEff(e) + 3}>
+                    {Math.round(e * 100)}%
+                  </text>
+                ))}
+              </g>
+
+              {/* X ticks */}
+              <g fontFamily="JetBrains Mono, monospace" fontSize="9.5" fill="#9CA3AF" textAnchor="middle">
+                {xTicks.map((x) => (
+                  <text key={`x2-${x}`} x={sx(x)} y={PAD.top + PH + 14}>
+                    {effectiveParam === 'Tt4' ? Math.round(x) : Number(x.toFixed(1))}
+                  </text>
+                ))}
+              </g>
+
+              <text
+                x={PAD.left + PW / 2}
+                y={H - 6}
+                textAnchor="middle"
+                fontFamily="Manrope, sans-serif"
+                fontSize="10"
+                fill="#9CA3AF"
+              >
+                {meta.label} ({meta.symbol}{meta.unit ? `, ${meta.unit}` : ''})
+              </text>
+            </svg>
+          </div>
+        </div>
+      </section>
+
+      {/* Live Hover Readout Strip */}
+      <div className="tabular-telemetry flex flex-wrap items-center justify-between gap-3 rounded-lg border border-panel-border bg-panel px-4 py-2.5 text-xs">
+        {hovered ? (
+          <>
+            <span className="inline-flex items-center gap-1.5 font-sans font-semibold text-ink">
+              <Crosshair className="h-3.5 w-3.5 text-cold" />
+              {meta.symbol} = {fmtX(effectiveParam, hovered.x)}
+            </span>
+            <div className="flex flex-wrap items-center gap-4 text-ink-muted">
+              <span>
+                F/ṁₐ: <strong className="text-cold">{fmtSpecificThrust(hovered.specificThrust, unitSystem).value}</strong>{' '}
+                {fmtSpecificThrust(hovered.specificThrust, unitSystem).unit}
+              </span>
+              <span>
+                TSFC: <strong className="text-compression">{fmtTsfc(hovered.tsfc, unitSystem).value}</strong>{' '}
+                {fmtTsfc(hovered.tsfc, unitSystem).unit}
+              </span>
+              <span>
+                η<sub>th</sub>: <strong className="text-combustion">{fmtPercent(hovered.etaTh)}</strong>
+              </span>
+              <span>
+                η<sub>p</sub>: <strong className="text-afterburner">{fmtPercent(hovered.etaP)}</strong>
+              </span>
+              <span>
+                η<sub>o</sub>: <strong className="text-nominal">{fmtPercent(hovered.etaO)}</strong>
+              </span>
+            </div>
+          </>
+        ) : (
+          <span className="font-sans text-ink-muted">
+            Hover across either chart to inspect sweep telemetry (dashed emerald line = current operating point{' '}
+            <strong className="font-mono text-nominal">{meta.symbol} = {fmtX(effectiveParam, currentX)}</strong>).
+          </span>
+        )}
+      </div>
+    </div>
+  );
+}
