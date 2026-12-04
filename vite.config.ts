@@ -7,6 +7,7 @@ const usePolling = process.env.VITE_USE_POLLING === 'true';
 
 // https://vite.dev/config/
 export default defineConfig({
+  base: process.env.GITHUB_ACTIONS ? '/aerocycle/' : '/',
   plugins: [react(), tailwindcss()],
   server: {
     host: '0.0.0.0',
