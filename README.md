@@ -1,32 +1,10 @@
-<h1 align="center">
-  <a href="https://rvighneshk.github.io/aerocycle/">AeroCycle</a>
-</h1>
-
-<p align="center">
-  <em>Interactive Jet Propulsion &amp; Brayton Cycle Simulator — by Vighnesh Kannappan</em>
-</p>
-
-<p align="center">
-  <a href="https://rvighneshk.github.io/aerocycle/">
-    <img src="https://img.shields.io/badge/Live%20Demo-Launch%20App-38BDF8?style=flat-square" alt="Live Demo" />
-  </a>
-  <a href="https://github.com/rvighneshk/aerocycle/actions/workflows/deploy.yml">
-    <img src="https://img.shields.io/github/actions/workflow/status/rvighneshk/aerocycle/deploy.yml?style=flat-square&label=Build%20%26%20Deploy" alt="GitHub Actions Build & Deploy" />
-  </a>
-  <img src="https://img.shields.io/badge/Vitest-81%20passing-10B981?style=flat-square&logo=vitest&logoColor=white" alt="Vitest 81 passing" />
-  <img src="https://img.shields.io/badge/Docker-Ready-2496ED?style=flat-square&logo=docker&logoColor=white" alt="Docker Ready" />
-  <a href="./LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-F59E0B?style=flat-square" alt="License: MIT" />
-  </a>
-</p>
-
 **AeroCycle is a browser-based gas turbine cycle simulator and propulsion visualizer built for aerospace students, educators, and propulsion engineers.**
 
 Gas turbine cycle analysis is usually trapped in static textbook tables, fragile spreadsheets, or black-box calculators that hide the physics behind a single final number. AeroCycle turns those governing compressible-flow equations into live, interactive intuition—drag a slider for flight Mach number, altitude, or compressor pressure ratio and immediately watch the engine cutaway, Brayton $T\text{-}s$ diagram, nozzle choking state, and every substituted LaTeX equation update in real time.
 
 Complexity is completely optional. Start with a textbook Ideal turbojet in a single click to build physical intuition, or expand the efficiency drawer to explore real isentropic/polytropic turbomachinery losses, distinct cold/hot gas properties, convergent vs. adapted C-D nozzles, core afterburners, and parametric trade studies.
 
-> **🚀 [Launch AeroCycle Live →](https://rvighneshk.github.io/aerocycle/)** — runs directly in your browser with zero installation.
+> **🚀 [Launch AeroCycle Live](https://rvighneshk.github.io/aerocycle/)** — runs directly in your browser with zero installation.
 
 ---
 
@@ -72,7 +50,7 @@ Complexity is completely optional. Start with a textbook Ideal turbojet in a sin
 
 ### Use in Browser (Zero Install)
 
-Open the hosted app at **[https://rvighneshk.github.io/aerocycle/](https://rvighneshk.github.io/aerocycle/)**—all physics calculations run client-side in TypeScript with no backend required.
+Open the hosted app at **[AeroCycle](https://rvighneshk.github.io/aerocycle/)**—all physics calculations run client-side in TypeScript with no backend required.
 
 ### Run Locally with Docker (No Local Node Required)
 
