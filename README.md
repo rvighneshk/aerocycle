@@ -193,7 +193,7 @@ aerocycle/
 - **ICAO Doc 7488 / U.S. Standard Atmosphere (1976)** — Reference constants and pressure-altitude relations for the 0–20 km ISA model.
 
 ### Open-Source Libraries & Tooling
-Built with [React](https://react.dev/), [TypeScript](https://www.typescriptlang.org/), [Vite](https://vite.dev/), [Tailwind CSS](https://tailwindcss.com/), [KaTeX](https://katex.org/), [Lucide Icons](https://lucide.dev/), [Vitest](https://vitest.dev/), and [Docker](https://www.docker.com/). Typography uses [Manrope](https://fonts.google.com/specimen/Manrope) and [JetBrains Mono](https://www.jetbrains.com/lp/mono/).
+Built with React, TypeScript, Vite, Tailwind CSS, KaTeX, Lucide Icons, Vitest and Docker. Typography uses Manrope and JetBrains Mono.
 
 ---
 
