@@ -76,13 +76,17 @@ export function exportCycleReport(result: CycleResult, unit: UnitSystem): void {
   const ta = fmtTemp(ambient.T, unit);
   const pa = fmtPressure(ambient.P, unit);
 
+  const m0 = result.stationMap['0']?.mach ?? inputs.mach0;
+  const u0 = fmtVelocity(result.stationMap['0']?.velocity ?? inputs.velocity0, unit, 1);
+
   const lines: string[] = [
     `# AeroCycle Engineering Report`,
     ``,
     `- **Configuration:** ${inputs.engineType === 'turbofan' ? 'Separate-Exhaust Turbofan' : 'Turbojet'} (${inputs.afterburner ? 'Afterburner ON' : 'Dry'})`,
     `- **Analysis Mode:** ${inputs.mode.toUpperCase()}`,
     `- **Unit System:** ${unit}`,
-    `- **Flight Condition:** Altitude ${alt.value} ${alt.unit}, $M_0 = ${inputs.mach0.toFixed(2)}$, $T_a = ${ta.value}\\text{ ${ta.unit}}$, $P_a = ${pa.value}\\text{ ${pa.unit}}$`,
+    `- **Flight Condition:** Altitude ${alt.value} ${alt.unit}, $M_0 = ${m0.toFixed(3)}$, $u_0 = ${u0.value}\\text{ ${u0.unit}}$, $T_a = ${ta.value}\\text{ ${ta.unit}}$, $P_a = ${pa.value}\\text{ ${pa.unit}}$`,
+    `- **Gas Properties:** Cold ($c_p = ${result.gas.cold.cp.toFixed(1)}\\text{ J/(kg·K)}$, $\\gamma = ${result.gas.cold.gamma.toFixed(3)}$)${inputs.mode === 'real' ? `, Hot ($c_p = ${result.gas.hot.cp.toFixed(1)}$, $\\gamma = ${result.gas.hot.gamma.toFixed(3)}$)` : ''}`,
     `- **Design Point:** $\\pi_c = ${inputs.piC}$, $T_{04} = ${inputs.Tt4}\\text{ K}$${inputs.engineType === 'turbofan' ? `, $\\pi_f = ${inputs.piF}$, $B = ${inputs.bypassRatio}$` : ''}${inputs.afterburner ? `, $T_{06} = ${inputs.Tt6}\\text{ K}$` : ''}`,
     ``,
   ];

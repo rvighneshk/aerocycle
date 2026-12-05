@@ -13,6 +13,7 @@ export type CycleMode = 'ideal' | 'real';
 /** `convergent` → choke check + pressure thrust; `adapted` → perfectly expanded C-D nozzle (P9 = Pa). */
 export type NozzleType = 'convergent' | 'adapted';
 export type EfficiencyModel = 'isentropic' | 'polytropic';
+export type FlightSpeedMode = 'mach' | 'velocity';
 
 export type StationId = '0' | '2' | '13' | '3' | '4' | '5' | '6' | '9' | '19';
 export type FlowStream = 'freestream' | 'core' | 'bypass';
@@ -52,8 +53,12 @@ export interface EngineInputs {
   // ── Flight condition ──────────────────────────────────────────
   /** Geopotential altitude [m], 0 – 20 000. */
   altitude: number;
-  /** Flight Mach number M0. */
+  /** Whether flight speed is specified by Mach number or free-stream velocity. */
+  flightSpeedMode: FlightSpeedMode;
+  /** Flight Mach number M0 (used when flightSpeedMode === 'mach'). */
   mach0: number;
+  /** Free-stream flight velocity u0 [m/s] (used when flightSpeedMode === 'velocity'). */
+  velocity0: number;
   /** ISA temperature deviation [K] (e.g. +15 for a hot day). Pressure is unaffected. */
   deltaTIsa: number;
   /** Manual ambient override [K]; replaces ISA temperature when set. */
@@ -93,7 +98,7 @@ export interface EngineInputs {
   eF: number;
   eT: number;
 
-  // ── Gas properties (real mode only; ideal forces γ = 1.4, cp = 1004.5) ──
+  // ── Gas properties (ideal uses gammaC/cpC uniformly; real uses cold/hot/ab) ──
   gammaC: number;
   cpC: number;
   gammaT: number;

@@ -1,6 +1,6 @@
 import { useState, type CSSProperties } from 'react';
-import { ChevronDown, ChevronRight, Gauge, Sliders, Wind } from 'lucide-react';
-import type { AmbientState, EngineInputs, NozzleType } from '../engine';
+import { Atom, ChevronDown, ChevronRight, Gauge, Sliders, Wind } from 'lucide-react';
+import { DEFAULT_INPUTS, makeGas, type AmbientState, type EngineInputs, type FlightSpeedMode, type NozzleType } from '../engine';
 import {
   fmtAltitude,
   fmtHeatingValue,
@@ -136,20 +136,36 @@ export function ControlSidebar({
   onChange,
 }: ControlSidebarProps) {
   const [showEfficiencies, setShowEfficiencies] = useState(false);
+  const [showGasProps, setShowGasProps] = useState(false);
   const [showManualAmb, setShowManualAmb] = useState(
     inputs.ambientTemperatureOverride !== null || inputs.ambientPressureOverride !== null,
   );
 
   const realActive = displayMode !== 'ideal';
+  const coldGas = makeGas(inputs.gammaC, inputs.cpC);
+  const a0Local = Math.sqrt(coldGas.gamma * coldGas.R * ambient.T);
+  const liveU0 = inputs.flightSpeedMode === 'velocity' ? inputs.velocity0 : inputs.mach0 * a0Local;
+  const liveM0 = inputs.flightSpeedMode === 'velocity' ? inputs.velocity0 / a0Local : inputs.mach0;
+
   const altFmt = fmtAltitude(inputs.altitude, unitSystem);
   const taFmt = fmtTemp(ambient.T, unitSystem, 1);
   const paFmt = fmtPressure(ambient.P, unitSystem, 2);
-  const a0Fmt = fmtVelocity(ambient.a, unitSystem, 1);
+  const a0Fmt = fmtVelocity(a0Local, unitSystem, 1);
+  const u0Fmt = fmtVelocity(liveU0, unitSystem, 1);
   const tt4Fmt = fmtTemp(inputs.Tt4, unitSystem, 0);
   const tt6Fmt = fmtTemp(inputs.Tt6, unitSystem, 0);
   const qrFmt = fmtHeatingValue(inputs.QR, unitSystem);
 
   const poly = inputs.efficiencyModel === 'polytropic';
+
+  const handleSpeedModeChange = (mode: FlightSpeedMode) => {
+    if (mode === inputs.flightSpeedMode) return;
+    if (mode === 'velocity') {
+      onChange({ flightSpeedMode: 'velocity', velocity0: Number((inputs.mach0 * a0Local).toFixed(1)) });
+    } else {
+      onChange({ flightSpeedMode: 'mach', mach0: Number(Math.min(3, inputs.velocity0 / a0Local).toFixed(3)) });
+    }
+  };
 
   return (
     <aside className="flex w-full shrink-0 flex-col border-b border-panel-border bg-panel lg:h-[calc(100vh-53px)] lg:w-[320px] lg:overflow-y-auto lg:border-r lg:border-b-0">
@@ -178,17 +194,61 @@ export function ControlSidebar({
           onChange={(altitude) => onChange({ altitude })}
         />
 
-        <SliderControl
-          label="Flight Mach"
-          symbol="M₀"
-          value={inputs.mach0}
-          min={0}
-          max={3}
-          step={0.05}
-          displayValue={inputs.mach0.toFixed(2)}
-          accent="#38BDF8"
-          onChange={(mach0) => onChange({ mach0 })}
-        />
+        {/* Flight Speed Mode: Mach vs Custom Velocity */}
+        <div className="space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[11px] font-medium text-ink-muted">Speed Input</span>
+            <div className="inline-flex rounded border border-panel-border bg-obsidian p-0.5 text-[11px]">
+              {(
+                [
+                  { id: 'mach', label: 'Mach (M₀)' },
+                  { id: 'velocity', label: 'Velocity (u₀)' },
+                ] as const
+              ).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => handleSpeedModeChange(opt.id)}
+                  className={`rounded px-2 py-0.5 transition-colors ${
+                    inputs.flightSpeedMode === opt.id
+                      ? 'bg-cold/15 text-cold ring-1 ring-cold/40'
+                      : 'text-ink-muted hover:text-ink'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {inputs.flightSpeedMode === 'mach' ? (
+            <SliderControl
+              label="Flight Mach"
+              symbol="M₀"
+              value={inputs.mach0}
+              min={0}
+              max={3}
+              step={0.05}
+              displayValue={inputs.mach0.toFixed(2)}
+              unit={`(${u0Fmt.value} ${u0Fmt.unit})`}
+              accent="#38BDF8"
+              onChange={(mach0) => onChange({ mach0 })}
+            />
+          ) : (
+            <SliderControl
+              label="Flight Velocity"
+              symbol="u₀"
+              value={inputs.velocity0}
+              min={0}
+              max={1000}
+              step={5}
+              displayValue={u0Fmt.value}
+              unit={`${u0Fmt.unit} (M₀ ${liveM0.toFixed(2)})`}
+              accent="#38BDF8"
+              onChange={(velocity0) => onChange({ velocity0 })}
+            />
+          )}
+        </div>
 
         <SliderControl
           label="ISA Deviation"
@@ -390,7 +450,7 @@ export function ControlSidebar({
       </section>
 
       {/* Section 3: Collapsible Real-Cycle Component Efficiencies */}
-      <section className="p-4">
+      <section className="border-b border-panel-border p-4">
         <button
           type="button"
           onClick={() => setShowEfficiencies((s) => !s)}
@@ -408,7 +468,6 @@ export function ControlSidebar({
 
         {showEfficiencies && (
           <div className={`mt-4 space-y-3.5 ${!realActive ? 'pointer-events-none opacity-45' : ''}`}>
-            {/* Isentropic vs Polytropic switch */}
             <div className="flex items-center justify-between gap-2">
               <span className="text-xs text-ink-muted">Turbomachinery Model</span>
               <div className="inline-flex rounded border border-panel-border bg-obsidian p-0.5 text-[11px]">
@@ -429,184 +488,114 @@ export function ControlSidebar({
               </div>
             </div>
 
-            <SliderControl
-              label="Diffuser"
-              symbol="ηd"
-              value={inputs.etaD}
-              min={0.75}
-              max={1}
-              step={0.01}
-              displayValue={inputs.etaD.toFixed(2)}
-              accent="#38BDF8"
-              onChange={(etaD) => onChange({ etaD })}
-            />
+            <SliderControl label="Diffuser" symbol="ηd" value={inputs.etaD} min={0.75} max={1} step={0.01} displayValue={inputs.etaD.toFixed(2)} accent="#38BDF8" onChange={(etaD) => onChange({ etaD })} />
 
             {poly ? (
-              <SliderControl
-                label="Compressor Polytropic"
-                symbol="ec"
-                value={inputs.eC}
-                min={0.75}
-                max={1}
-                step={0.01}
-                displayValue={inputs.eC.toFixed(2)}
-                accent="#F59E0B"
-                onChange={(eC) => onChange({ eC })}
-              />
+              <SliderControl label="Compressor Polytropic" symbol="ec" value={inputs.eC} min={0.75} max={1} step={0.01} displayValue={inputs.eC.toFixed(2)} accent="#F59E0B" onChange={(eC) => onChange({ eC })} />
             ) : (
-              <SliderControl
-                label="Compressor"
-                symbol="ηc"
-                value={inputs.etaC}
-                min={0.7}
-                max={1}
-                step={0.01}
-                displayValue={inputs.etaC.toFixed(2)}
-                accent="#F59E0B"
-                onChange={(etaC) => onChange({ etaC })}
-              />
+              <SliderControl label="Compressor" symbol="ηc" value={inputs.etaC} min={0.7} max={1} step={0.01} displayValue={inputs.etaC.toFixed(2)} accent="#F59E0B" onChange={(etaC) => onChange({ etaC })} />
             )}
 
             {inputs.engineType === 'turbofan' &&
               (poly ? (
-                <SliderControl
-                  label="Fan Polytropic"
-                  symbol="ef"
-                  value={inputs.eF}
-                  min={0.75}
-                  max={1}
-                  step={0.01}
-                  displayValue={inputs.eF.toFixed(2)}
-                  accent="#F59E0B"
-                  onChange={(eF) => onChange({ eF })}
-                />
+                <SliderControl label="Fan Polytropic" symbol="ef" value={inputs.eF} min={0.75} max={1} step={0.01} displayValue={inputs.eF.toFixed(2)} accent="#F59E0B" onChange={(eF) => onChange({ eF })} />
               ) : (
-                <SliderControl
-                  label="Fan"
-                  symbol="ηf"
-                  value={inputs.etaF}
-                  min={0.75}
-                  max={1}
-                  step={0.01}
-                  displayValue={inputs.etaF.toFixed(2)}
-                  accent="#F59E0B"
-                  onChange={(etaF) => onChange({ etaF })}
-                />
+                <SliderControl label="Fan" symbol="ηf" value={inputs.etaF} min={0.75} max={1} step={0.01} displayValue={inputs.etaF.toFixed(2)} accent="#F59E0B" onChange={(etaF) => onChange({ etaF })} />
               ))}
 
-            <SliderControl
-              label="Combustor Efficiency"
-              symbol="ηb"
-              value={inputs.etaB}
-              min={0.85}
-              max={1}
-              step={0.01}
-              displayValue={inputs.etaB.toFixed(2)}
-              accent="#F97316"
-              onChange={(etaB) => onChange({ etaB })}
-            />
-
-            <SliderControl
-              label="Combustor Pressure Ratio"
-              symbol="πb"
-              value={inputs.piB}
-              min={0.88}
-              max={1}
-              step={0.01}
-              displayValue={inputs.piB.toFixed(2)}
-              accent="#F97316"
-              onChange={(piB) => onChange({ piB })}
-            />
+            <SliderControl label="Combustor Efficiency" symbol="ηb" value={inputs.etaB} min={0.85} max={1} step={0.01} displayValue={inputs.etaB.toFixed(2)} accent="#F97316" onChange={(etaB) => onChange({ etaB })} />
+            <SliderControl label="Combustor Pressure Ratio" symbol="πb" value={inputs.piB} min={0.88} max={1} step={0.01} displayValue={inputs.piB.toFixed(2)} accent="#F97316" onChange={(piB) => onChange({ piB })} />
 
             {poly ? (
-              <SliderControl
-                label="Turbine Polytropic"
-                symbol="et"
-                value={inputs.eT}
-                min={0.75}
-                max={1}
-                step={0.01}
-                displayValue={inputs.eT.toFixed(2)}
-                accent="#F97316"
-                onChange={(eT) => onChange({ eT })}
-              />
+              <SliderControl label="Turbine Polytropic" symbol="et" value={inputs.eT} min={0.75} max={1} step={0.01} displayValue={inputs.eT.toFixed(2)} accent="#F97316" onChange={(eT) => onChange({ eT })} />
             ) : (
-              <SliderControl
-                label="Turbine"
-                symbol="ηt"
-                value={inputs.etaT}
-                min={0.75}
-                max={1}
-                step={0.01}
-                displayValue={inputs.etaT.toFixed(2)}
-                accent="#F97316"
-                onChange={(etaT) => onChange({ etaT })}
-              />
+              <SliderControl label="Turbine" symbol="ηt" value={inputs.etaT} min={0.75} max={1} step={0.01} displayValue={inputs.etaT.toFixed(2)} accent="#F97316" onChange={(etaT) => onChange({ etaT })} />
             )}
 
-            <SliderControl
-              label="Mechanical Shaft"
-              symbol="ηm"
-              value={inputs.etaM}
-              min={0.95}
-              max={1}
-              step={0.005}
-              displayValue={inputs.etaM.toFixed(3)}
-              accent="#10B981"
-              onChange={(etaM) => onChange({ etaM })}
-            />
-
-            <SliderControl
-              label="Core Nozzle"
-              symbol="ηn"
-              value={inputs.etaN}
-              min={0.85}
-              max={1}
-              step={0.01}
-              displayValue={inputs.etaN.toFixed(2)}
-              accent="#EF4444"
-              onChange={(etaN) => onChange({ etaN })}
-            />
+            <SliderControl label="Mechanical Shaft" symbol="ηm" value={inputs.etaM} min={0.95} max={1} step={0.005} displayValue={inputs.etaM.toFixed(3)} accent="#10B981" onChange={(etaM) => onChange({ etaM })} />
+            <SliderControl label="Core Nozzle" symbol="ηn" value={inputs.etaN} min={0.85} max={1} step={0.01} displayValue={inputs.etaN.toFixed(2)} accent="#EF4444" onChange={(etaN) => onChange({ etaN })} />
 
             {inputs.engineType === 'turbofan' && (
-              <SliderControl
-                label="Fan Nozzle"
-                symbol="ηfn"
-                value={inputs.etaFN}
-                min={0.85}
-                max={1}
-                step={0.01}
-                displayValue={inputs.etaFN.toFixed(2)}
-                accent="#38BDF8"
-                onChange={(etaFN) => onChange({ etaFN })}
-              />
+              <SliderControl label="Fan Nozzle" symbol="ηfn" value={inputs.etaFN} min={0.85} max={1} step={0.01} displayValue={inputs.etaFN.toFixed(2)} accent="#38BDF8" onChange={(etaFN) => onChange({ etaFN })} />
             )}
 
             {inputs.afterburner && (
               <>
-                <SliderControl
-                  label="Afterburner Efficiency"
-                  symbol="ηab"
-                  value={inputs.etaAB}
-                  min={0.85}
-                  max={1}
-                  step={0.01}
-                  displayValue={inputs.etaAB.toFixed(2)}
-                  accent="#EF4444"
-                  onChange={(etaAB) => onChange({ etaAB })}
-                />
-                <SliderControl
-                  label="Afterburner Pressure Ratio"
-                  symbol="πab"
-                  value={inputs.piAB}
-                  min={0.9}
-                  max={1}
-                  step={0.01}
-                  displayValue={inputs.piAB.toFixed(2)}
-                  accent="#EF4444"
-                  onChange={(piAB) => onChange({ piAB })}
-                />
+                <SliderControl label="Afterburner Efficiency" symbol="ηab" value={inputs.etaAB} min={0.85} max={1} step={0.01} displayValue={inputs.etaAB.toFixed(2)} accent="#EF4444" onChange={(etaAB) => onChange({ etaAB })} />
+                <SliderControl label="Afterburner Pressure Ratio" symbol="πab" value={inputs.piAB} min={0.9} max={1} step={0.01} displayValue={inputs.piAB.toFixed(2)} accent="#EF4444" onChange={(piAB) => onChange({ piAB })} />
               </>
+            )}
+          </div>
+        )}
+      </section>
+
+      {/* Section 4: Collapsible Gas Properties (Specific Heat Capacities & Ratios) */}
+      <section className="p-4">
+        <button
+          type="button"
+          onClick={() => setShowGasProps((s) => !s)}
+          className="flex w-full items-center justify-between text-left"
+        >
+          <span className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-nominal">
+            <Atom className="h-3.5 w-3.5" />
+            Gas Properties (cₚ, γ)
+          </span>
+          <span className="flex items-center gap-1.5 text-[11px] text-ink-muted">
+            <span className="font-mono text-[10px]">
+              {realActive ? 'Cold / Hot' : 'Uniform'}
+            </span>
+            {showGasProps ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
+          </span>
+        </button>
+
+        {showGasProps && (
+          <div className="mt-4 space-y-3.5">
+            <div className="flex items-center justify-between text-[10px] text-ink-muted">
+              <span className="tabular-telemetry">R_c = {coldGas.R.toFixed(2)} J/(kg·K)</span>
+              <button
+                type="button"
+                onClick={() =>
+                  onChange({
+                    cpC: DEFAULT_INPUTS.cpC,
+                    gammaC: DEFAULT_INPUTS.gammaC,
+                    cpT: DEFAULT_INPUTS.cpT,
+                    gammaT: DEFAULT_INPUTS.gammaT,
+                    cpAB: DEFAULT_INPUTS.cpAB,
+                    gammaAB: DEFAULT_INPUTS.gammaAB,
+                  })
+                }
+                className="font-medium text-cold hover:underline"
+              >
+                Reset Defaults
+              </button>
+            </div>
+
+            <div className="space-y-3 rounded-md border border-panel-border bg-obsidian/60 p-2.5">
+              <div className="text-[10px] font-semibold uppercase tracking-wider text-cold">
+                {realActive ? 'Cold Section (Inlet / Fan / Comp)' : 'Working Fluid (Constant)'}
+              </div>
+              <SliderControl label="Specific Heat" symbol={realActive ? 'cₚ,c' : 'cₚ'} value={inputs.cpC} min={500} max={2500} step={0.5} displayValue={inputs.cpC.toFixed(1)} unit="J/(kg·K)" accent="#38BDF8" onChange={(cpC) => onChange({ cpC })} />
+              <SliderControl label="Heat Ratio" symbol={realActive ? 'γc' : 'γ'} value={inputs.gammaC} min={1.1} max={1.67} step={0.005} displayValue={inputs.gammaC.toFixed(3)} accent="#38BDF8" onChange={(gammaC) => onChange({ gammaC })} />
+            </div>
+
+            {realActive && (
+              <div className="space-y-3 rounded-md border border-panel-border bg-obsidian/60 p-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-combustion">
+                  Hot Section (Combustor / Turbine / Nozzle)
+                </div>
+                <SliderControl label="Specific Heat" symbol="cₚ,t" value={inputs.cpT} min={500} max={2500} step={0.5} displayValue={inputs.cpT.toFixed(1)} unit="J/(kg·K)" accent="#F97316" onChange={(cpT) => onChange({ cpT })} />
+                <SliderControl label="Heat Ratio" symbol="γt" value={inputs.gammaT} min={1.1} max={1.67} step={0.005} displayValue={inputs.gammaT.toFixed(3)} accent="#F97316" onChange={(gammaT) => onChange({ gammaT })} />
+              </div>
+            )}
+
+            {realActive && inputs.afterburner && (
+              <div className="space-y-3 rounded-md border border-panel-border bg-obsidian/60 p-2.5">
+                <div className="text-[10px] font-semibold uppercase tracking-wider text-afterburner">
+                  Afterburner Section (Reheat / Exhaust)
+                </div>
+                <SliderControl label="Specific Heat" symbol="cₚ,ab" value={inputs.cpAB} min={500} max={2500} step={0.5} displayValue={inputs.cpAB.toFixed(1)} unit="J/(kg·K)" accent="#EF4444" onChange={(cpAB) => onChange({ cpAB })} />
+                <SliderControl label="Heat Ratio" symbol="γab" value={inputs.gammaAB} min={1.1} max={1.67} step={0.005} displayValue={inputs.gammaAB.toFixed(3)} accent="#EF4444" onChange={(gammaAB) => onChange({ gammaAB })} />
+              </div>
             )}
           </div>
         )}

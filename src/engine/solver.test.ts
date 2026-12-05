@@ -594,6 +594,45 @@ describe('Invalid-state guards', () => {
     const r = solveCycle({ ...SARAVANAMUTTOO_REAL_TJ, afterburner: true, Tt6: 2400 });
     expect(r.warnings.join(' ')).toMatch(/stoichiometric/);
   });
+
+  it('rejects negative or excessive custom flight velocity', () => {
+    expect(solveCycle({ flightSpeedMode: 'velocity', velocity0: -10 }).valid).toBe(false);
+    expect(solveCycle({ flightSpeedMode: 'velocity', velocity0: 2500 }).valid).toBe(false);
+  });
+
+  it('rejects invalid custom specific heat capacities in both ideal and real modes', () => {
+    expect(solveCycle({ mode: 'ideal', cpC: 0 }).valid).toBe(false);
+    expect(solveCycle({ mode: 'ideal', gammaC: 1.0 }).valid).toBe(false);
+    expect(solveCycle({ mode: 'real', cpT: -500 }).valid).toBe(false);
+  });
+});
+
+describe('Custom flight velocity & specific heat capacities', () => {
+  it('flightSpeedMode = velocity reproduces Benchmark 4 directly from u0 = 260 m/s', () => {
+    const byMach = solveCycle(SARAVANAMUTTOO_REAL_TJ);
+    const byVel = solveCycle({
+      ...SARAVANAMUTTOO_REAL_TJ,
+      flightSpeedMode: 'velocity',
+      velocity0: 260,
+      mach0: 0, // ignored in velocity mode
+    });
+    expect(byVel.valid).toBe(true);
+    expectRel(perf(byVel).u0, 260, 1e-12);
+    expectRel(st(byVel, '0').mach, st(byMach, '0').mach, 1e-9);
+    expectRel(perf(byVel).specificThrust, perf(byMach).specificThrust, 1e-9);
+    expect(st(byVel, '0').latexSymbolic[0]).toContain('M_0 = \\frac{u_0}');
+  });
+
+  it('respects custom cp and gamma in ideal mode', () => {
+    const base = solveCycle(MATTINGLY_IDEAL_TJ);
+    const custom = solveCycle({ ...MATTINGLY_IDEAL_TJ, cpC: 1100, gammaC: 1.35 });
+    expect(custom.valid).toBe(true);
+    expect(custom.gas.cold.cp).toBe(1100);
+    expect(custom.gas.hot.cp).toBe(1100);
+    expect(custom.gas.cold.gamma).toBe(1.35);
+    expect(perf(custom).f).not.toBeCloseTo(perf(base).f, 3);
+    expect(st(custom, '9').velocity).not.toBeCloseTo(st(base, '9').velocity, 1);
+  });
 });
 
 /* ═════════════════════════════════════════════════════════════════════════

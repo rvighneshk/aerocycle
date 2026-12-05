@@ -1,5 +1,5 @@
 import { ambientState, isaAtmosphere, ISA } from './isa';
-import { createInputs, DEFAULT_STATION_MACH, IDEAL_GAS, makeGas, TSFC_SI_TO_IMPERIAL } from './constants';
+import { createInputs, DEFAULT_STATION_MACH, makeGas, TSFC_SI_TO_IMPERIAL } from './constants';
 import { buildTsDiagram, entropyChange } from './entropy';
 import { fx, kPa, par, sig, U } from './latex';
 import type {
@@ -110,7 +110,16 @@ function validateInputs(x: EngineInputs, errors: string[]): void {
   const inUnit = (v: number, name: string) => {
     if (!(v > 0 && v <= 1)) errors.push(`${name} must lie in (0, 1]; got ${v}.`);
   };
-  if (!(x.mach0 >= 0 && x.mach0 <= 5)) errors.push(`Flight Mach M0 must lie in [0, 5]; got ${x.mach0}.`);
+  if (x.flightSpeedMode === 'velocity') {
+    if (!Number.isFinite(x.velocity0) || x.velocity0 < 0) {
+      errors.push(`Flight velocity u0 must be ≥ 0 m/s; got ${x.velocity0}.`);
+    }
+  } else if (!(x.mach0 >= 0 && x.mach0 <= 5)) {
+    errors.push(`Flight Mach M0 must lie in [0, 5]; got ${x.mach0}.`);
+  }
+  if (!(x.gammaC > 1) || !(x.cpC > 0)) {
+    errors.push(`Invalid cold-section gas properties (γ = ${x.gammaC}, cp = ${x.cpC}).`);
+  }
   if (!(x.piC >= 1)) errors.push(`Compressor pressure ratio π_c must be ≥ 1; got ${x.piC}.`);
   if (!(x.Tt4 > 0)) errors.push(`T04 must be positive; got ${x.Tt4}.`);
   if (!(x.QR > 0)) errors.push(`Fuel heating value Q_R must be positive; got ${x.QR}.`);
@@ -141,7 +150,6 @@ function validateInputs(x: EngineInputs, errors: string[]): void {
       inUnit(x.piAB, 'π_ab');
     }
     for (const [g, cp, label] of [
-      [x.gammaC, x.cpC, 'cold'],
       [x.gammaT, x.cpT, 'hot'],
       [x.gammaAB, x.cpAB, 'afterburner'],
     ] as const) {
@@ -220,9 +228,9 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
   const errors: string[] = [];
   const warnings: string[] = [];
 
-  const cold = ideal ? IDEAL_GAS : makeGas(inputs.gammaC, inputs.cpC);
-  const hot = ideal ? IDEAL_GAS : makeGas(inputs.gammaT, inputs.cpT);
-  const abGas = ideal ? IDEAL_GAS : makeGas(inputs.gammaAB, inputs.cpAB);
+  const cold = makeGas(inputs.gammaC, inputs.cpC);
+  const hot = ideal ? cold : makeGas(inputs.gammaT, inputs.cpT);
+  const abGas = ideal ? cold : makeGas(inputs.gammaAB, inputs.cpAB);
 
   const e = ideal
     ? { etaD: 1, etaC: 1, etaF: 1, etaB: 1, piB: 1, etaT: 1, etaM: 1, etaN: 1, etaFN: 1, etaAB: 1, piAB: 1, eC: 1, eF: 1, eT: 1 }
@@ -316,9 +324,14 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
   /* ── Station 0: free stream ───────────────────────────────────────────── */
   const Ta = ambient.T;
   const Pa = ambient.P;
-  const M0 = inputs.mach0;
   const a0 = Math.sqrt(gc * cold.R * Ta);
-  const u0 = M0 * a0;
+  const byVelocity = inputs.flightSpeedMode === 'velocity';
+  const u0 = byVelocity ? inputs.velocity0 : inputs.mach0 * a0;
+  const M0 = byVelocity ? u0 / a0 : inputs.mach0;
+  if (M0 > 5) {
+    errors.push(`Flight velocity ${fx(u0, 1)} m/s corresponds to M0 = ${fx(M0, 2)}, exceeding the solver limit M0 ≤ 5.`);
+    return result;
+  }
   const tauR = stagnationTemperatureRatio(M0, gc);
   const T0a = Ta * tauR;
   const P0a = Pa * Math.pow(tauR, expC);
@@ -341,12 +354,14 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
     tags: M0 > 0 ? ['REFERENCE', 'RAM COMPRESSION', 'ISENTROPIC'] : ['REFERENCE'],
     explanation: EXPLAIN['0'][inputs.mode],
     latexSymbolic: [
-      'u_0 = M_0\\sqrt{\\gamma_c R\\, T_a}',
+      byVelocity ? 'M_0 = \\frac{u_0}{\\sqrt{\\gamma_c R\\, T_a}}' : 'u_0 = M_0\\sqrt{\\gamma_c R\\, T_a}',
       'T_{0a} = T_a\\left(1+\\frac{\\gamma_c-1}{2}M_0^2\\right)',
       'P_{0a} = P_a\\left(1+\\frac{\\gamma_c-1}{2}M_0^2\\right)^{\\frac{\\gamma_c}{\\gamma_c-1}}',
     ],
     latexSubstituted: [
-      `u_0 = ${fx(M0, 3)}\\sqrt{${gcS}\\cdot ${fx(cold.R, 2)}\\cdot ${fx(Ta, 2)}} = ${fx(u0, 2)}${U.ms}`,
+      byVelocity
+        ? `M_0 = \\frac{${fx(u0, 2)}}{\\sqrt{${gcS}\\cdot ${fx(cold.R, 2)}\\cdot ${fx(Ta, 2)}}} = ${fx(M0, 4)}`
+        : `u_0 = ${fx(M0, 3)}\\sqrt{${gcS}\\cdot ${fx(cold.R, 2)}\\cdot ${fx(Ta, 2)}} = ${fx(u0, 2)}${U.ms}`,
       `T_{0a} = ${fx(Ta, 2)}\\left(1+\\frac{${gcS}-1}{2}(${fx(M0, 3)})^2\\right) = ${fx(T0a, 2)}${U.K}`,
       `P_{0a} = ${kPa(Pa)}\\left(1+\\frac{${gcS}-1}{2}(${fx(M0, 3)})^2\\right)^{${expCS}} = ${kPa(P0a)}${U.kPa}`,
     ],

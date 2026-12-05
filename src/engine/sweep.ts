@@ -55,6 +55,9 @@ export function runParametricSweep(
   for (let i = 0; i < steps; i++) {
     const x = config.min + ((config.max - config.min) * i) / (steps - 1);
     const patch: Partial<EngineInputs> = { ...baseInputs, [config.parameter]: x };
+    if (config.parameter === 'mach0') {
+      patch.flightSpeedMode = 'mach';
+    }
     // Keep piF <= piC when sweeping piC in turbofan mode
     if (config.parameter === 'piC' && patch.piF !== undefined && patch.piF > x) {
       patch.piF = x;

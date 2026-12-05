@@ -37,7 +37,9 @@ export const DEFAULT_INPUTS: EngineInputs = {
   mode: 'real',
 
   altitude: 11_000,
+  flightSpeedMode: 'mach',
   mach0: 0.85,
+  velocity0: 250,
   deltaTIsa: 0,
   ambientTemperatureOverride: null,
   ambientPressureOverride: null,

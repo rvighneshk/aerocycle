@@ -77,6 +77,8 @@ export default function App() {
   const handleApplySweepValue = (param: SweepParameter, value: number) => {
     if (param === 'piC') {
       updateInputs({ piC: value, piF: Math.min(inputs.piF, value) });
+    } else if (param === 'mach0') {
+      updateInputs({ flightSpeedMode: 'mach', mach0: value });
     } else {
       updateInputs({ [param]: value });
     }
