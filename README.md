@@ -201,4 +201,4 @@ Built with [React](https://react.dev/), [TypeScript](https://www.typescriptlang.
 
 Contributions, bug reports, and new cycle benchmarks are welcome—please run `./aero.ps1 test` and `./aero.ps1 lint` (or the equivalent `docker compose run` commands) before opening a pull request.
 
-Released under the **MIT License**. See [`LICENSE`](./LICENSE) for details.
+Released under the **MIT License**. See [LICENSE](./LICENSE) for details.
