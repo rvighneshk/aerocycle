@@ -28,12 +28,11 @@ interface StateNode {
 }
 
 /**
- * Sample a process path between two states. Interpolating ln T and ln P
- * linearly reproduces a polytropic path (P·v^n = const), which degenerates
- * to an isobar when P1 = P2 and to an isentrope when Δs = 0. Because the
- * kernel uses different cp/R in different engine sections, a small linear
- * entropy correction is blended in so each segment lands exactly on the
- * downstream station's tabulated entropy.
+ * Sample a polytropic thermodynamic process path between two states using the
+ * exact calorically-perfect gas relation Δs = cp Δln(T) − R Δln(P).
+ * Linearly interpolating ln(T) and ln(P) reproduces a polytropic path
+ * (P·v^n = const), which degenerates to an isobar when P1 = P2 and to an
+ * isentrope when Δs = 0. No artificial entropy drift/correction is injected.
  */
 export function sampleProcess(
   a: StateNode,
@@ -47,13 +46,11 @@ export function sampleProcess(
   const lnP1 = Math.log(a.P);
   const dLnT = Math.log(b.T) - lnT1;
   const dLnP = Math.log(b.P) - lnP1;
-  const sEndRaw = a.s + gas.cp * dLnT - gas.R * dLnP;
-  const correction = b.s - sEndRaw;
   for (let i = 0; i <= samples; i++) {
     const t = i / samples;
     const T = Math.exp(lnT1 + t * dLnT);
     const P = Math.exp(lnP1 + t * dLnP);
-    const s = a.s + gas.cp * t * dLnT - gas.R * t * dLnP + correction * t;
+    const s = a.s + gas.cp * t * dLnT - gas.R * t * dLnP;
     const pt: TsPoint = { s, T, P };
     if (i === 0) pt.station = a.id;
     if (i === samples) pt.station = b.id;
@@ -91,9 +88,13 @@ export interface TsBuildContext {
 }
 
 /**
- * Build the closed Brayton-cycle T–s curves (core + bypass) from solved stations.
- * Cycle: a (ambient static) → 0 → 2 → 3 → 4 → 5 → [6] → 9 (exit static) → a
- * (the final leg is the open-cycle heat rejection to the atmosphere).
+ * Build the Brayton-cycle T–s curves (core + bypass) from solved stations.
+ * Cycle path: a (ambient static) → 0 → 2 → 3 → 4 → 5 → [7] → 9 (exit static) [→ a].
+ * When the working fluid has uniform gas properties across all active sections
+ * (all Ideal cycles, or Real cycles with identical zone properties), the loop
+ * closes naturally at ambient state `a` with ∮ds = 0. When distinct zone-constant
+ * cold/hot/afterburner gas properties are used, the core path represents an open
+ * cycle terminating honestly at Station 9 without artificial loop-closure warping.
  */
 export function buildTsDiagram(ctx: TsBuildContext): TsDiagram {
   const st = ctx.stations;
@@ -114,13 +115,20 @@ export function buildTsDiagram(ctx: TsBuildContext): TsDiagram {
   ];
   let nozzleIn: StationId = '5';
   let nozzleGas = ctx.hot;
-  if (ctx.afterburner && st['6']) {
-    coreSegs.push(sampleProcess(node('5'), node('6'), ctx.afterburnerGas, 'Afterburner heat addition'));
-    nozzleIn = '6';
+  if (ctx.afterburner && st['7']) {
+    coreSegs.push(sampleProcess(node('5'), node('7'), ctx.afterburnerGas, 'Afterburner heat addition'));
+    nozzleIn = '7';
     nozzleGas = ctx.afterburnerGas;
   }
   coreSegs.push(sampleProcess(node(nozzleIn), node('9'), nozzleGas, 'Core nozzle expansion'));
-  coreSegs.push(sampleProcess(node('9'), amb, nozzleGas, 'Heat rejection to atmosphere'));
+
+  const sameGas = (a: GasProperties, b: GasProperties) =>
+    Math.abs(a.cp - b.cp) < 1e-9 && Math.abs(a.gamma - b.gamma) < 1e-9;
+  const uniformGas = sameGas(ctx.cold, ctx.hot) && sameGas(ctx.cold, nozzleGas);
+  const isOpenCycle = !uniformGas;
+  if (!isOpenCycle) {
+    coreSegs.push(sampleProcess(node('9'), amb, nozzleGas, 'Heat rejection to atmosphere'));
+  }
 
   let bypass: TsCurve | null = null;
   if (ctx.turbofan && st['13'] && st['19']) {
@@ -155,7 +163,7 @@ export function buildTsDiagram(ctx: TsBuildContext): TsDiagram {
   const s4 = st['4'];
   if (s4) isobars.push(isobar(s4.P0, s4.ts, ctx.hot, bounds.sMin, bounds.sMax, 'P_{04}'));
 
-  return { core, bypass, isobars, bounds };
+  return { core, bypass, isobars, isOpenCycle, bounds };
 }
 
 function flatten(segs: TsSegment[]): TsPoint[] {

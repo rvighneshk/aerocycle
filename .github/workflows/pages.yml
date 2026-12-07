@@ -26,10 +26,17 @@ jobs:
         with:
           node-version: 22
 
+      # Note: package-lock.json is generated inside node:22-alpine (linux-x64-musl),
+      # which omits linux-x64-gnu optional binaries (@rollup/rollup-linux-x64-gnu,
+      # lightningcss-linux-x64-gnu) needed on ubuntu-latest. Refreshing the lockfile
+      # here avoids missing optional native binary failures during vite build.
       - name: Install dependencies
         run: rm -f package-lock.json && npm install
 
-      - name: Run Vitest benchmarks
+      - name: Type-check & lint
+        run: npm run typecheck && npm run lint
+
+      - name: Run Vitest verification suite
         run: npm test
 
       - name: Build production bundle

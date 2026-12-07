@@ -5,18 +5,23 @@
  *   temperature K · pressure Pa · velocity m/s · specific heat J/(kg·K)
  *   heating value J/kg · entropy J/(kg·K) · specific thrust N/(kg/s) · TSFC kg/(N·s)
  *
- * Station numbering follows ARP 755 (see aerocycle_project_specification.md §2.4).
+ * Station numbering uses a simplified 1D subset of SAE AS755:
+ *   0 (free stream), 2 (diffuser exit), 13 (fan exit), 3 (compressor exit),
+ *   4 (combustor exit), 5 (turbine exit), 7 (afterburner exit),
+ *   9 (core nozzle exit), 19 (fan nozzle exit).
  */
 
 export type EngineType = 'turbojet' | 'turbofan';
 export type CycleMode = 'ideal' | 'real';
-/** `convergent` → choke check + pressure thrust; `adapted` → perfectly expanded C-D nozzle (P9 = Pa). */
+/** `convergent` → choke check + pressure thrust; `adapted` → design-adapted full expansion (P9 = Pa). */
 export type NozzleType = 'convergent' | 'adapted';
 export type EfficiencyModel = 'isentropic' | 'polytropic';
 export type FlightSpeedMode = 'mach' | 'velocity';
+/** Reference temperature datum for real-cycle combustor/afterburner LHV enthalpy balance. */
+export type EnthalpyDatum = '298.15K' | '0K';
 
-export type StationId = '0' | '2' | '13' | '3' | '4' | '5' | '6' | '9' | '19';
-export type FlowStream = 'freestream' | 'core' | 'bypass';
+export type StationId = '0' | '2' | '13' | '3' | '4' | '5' | '7' | '9' | '19';
+export type FlowStream = 'freestream' | 'inlet' | 'core' | 'bypass';
 
 export type ThermoTag =
   | 'REFERENCE'
@@ -33,6 +38,7 @@ export type ThermoTag =
   | 'WORK EXTRACTION'
   | 'CHOKED FLOW'
   | 'SUBSONIC EXIT'
+  | 'SONIC EXIT'
   | 'SUPERSONIC EXIT'
   | 'FULLY EXPANDED'
   | 'UNDEREXPANDED';
@@ -75,10 +81,12 @@ export interface EngineInputs {
   bypassRatio: number;
   /** Turbine inlet stagnation temperature T04 [K]. */
   Tt4: number;
-  /** Afterburner exit stagnation temperature T06 [K] (afterburner only). */
-  Tt6: number;
-  /** Fuel lower heating value Q_R [J/kg]. */
+  /** Afterburner exit stagnation temperature T07 [K] (afterburner only, SAE AS755 Station 7). */
+  Tt7: number;
+  /** Fuel lower heating value Q_R [J/kg] (standard LHV measured at 298.15 K). */
   QR: number;
+  /** Combustor/afterburner enthalpy reference datum ('298.15K' standard LHV datum, or '0K' Mattingly Ch. 7 approximation). */
+  enthalpyDatum: EnthalpyDatum;
 
   // ── Component performance (real mode only) ───────────────────
   efficiencyModel: EfficiencyModel;
@@ -188,6 +196,10 @@ export interface NozzleResult {
   massFlowRatio: number;
   /** Exit area per unit core air mass flow A9/ṁ_core [m²·s/kg]. */
   areaPerCoreFlow: number;
+  /** Sonic throat area per unit core air mass flow A8/ṁ_core [m²·s/kg] when choked; null when unchoked. */
+  throatAreaPerCoreFlow: number | null;
+  /** Exit-to-throat area ratio A_exit/A* when choked (1 for choked convergent, ≥1 for supersonic adapted); null when unchoked. */
+  areaRatio: number | null;
   /** Momentum thrust per unit core air [N·s/kg] (excludes ram drag). */
   momentumThrust: number;
   /** Pressure thrust per unit core air [N·s/kg]. */
@@ -203,17 +215,21 @@ export interface PerformanceMetrics {
   f: number;
   /** Afterburner fuel–air ratio (per unit core air). */
   fAB: number;
-  /** Total fuel–air ratio f + f_ab. */
+  /** Total fuel–air ratio f + f_ab (per unit core air). */
   fTotal: number;
-  /** Specific thrust per unit *core* air flow F/ṁ_a [N·s/kg] (spec §3 definition). */
+  /** Specific thrust per unit *total* engine inlet air flow F/ṁ_0 = F/[(1+B)ṁ_c] [N·s/kg]. */
   specificThrust: number;
-  /** Specific thrust per unit *total* inlet air flow F/[(1+B)ṁ_a] [N·s/kg]. */
-  specificThrustTotal: number;
-  /** Core-stream net thrust contribution per unit core air [N·s/kg]. */
+  /** Specific thrust per unit *core* air flow F/ṁ_c [N·s/kg] (equals specificThrust for turbojets). */
+  specificThrustCore: number;
+  /** Total gross thrust (momentum + pressure) per unit total inlet air F_g/ṁ_0 [N·s/kg]. */
+  grossThrust: number;
+  /** Ram drag per unit total inlet air (= u0) [N·s/kg]. */
+  ramDrag: number;
+  /** Core-stream net thrust contribution per unit total inlet air [N·s/kg]. */
   coreThrust: number;
-  /** Bypass-stream net thrust contribution per unit core air [N·s/kg]. */
+  /** Bypass-stream net thrust contribution per unit total inlet air [N·s/kg]. */
   fanThrust: number;
-  /** Total pressure-thrust contribution per unit core air [N·s/kg]. */
+  /** Total pressure-thrust contribution per unit total inlet air [N·s/kg]. */
   pressureThrust: number;
   /** Thrust-specific fuel consumption [kg/(N·s)]. */
   tsfc: number;
@@ -221,16 +237,20 @@ export interface PerformanceMetrics {
   tsfcMg: number;
   /** TSFC in lbm/(lbf·h). */
   tsfcImperial: number;
-  /** Fuel chemical power per unit core air [J/kg]. */
+  /** Fuel chemical power per unit core air f_tot · Q_R [J/kg]. */
   heatInput: number;
-  /** Kinetic-energy rise per unit core air [J/kg] (effective exhaust velocities). */
+  /** Engine-frame kinetic-energy rise per unit core air [J/kg] (using effective exhaust velocities). */
   deltaKE: number;
+  /** Ground-frame propulsive mechanical jet power per unit core air: F·u0/ṁ_c + wake KE loss = ΔKE + ½ f_tot u0² [J/kg]. */
+  propulsivePower: number;
   etaTh: number;
   etaP: number;
   etaO: number;
-  /** Specific work: compressor (+ fan) work per unit core air [J/kg]. */
+  /** Specific work: compressor work per unit core air [J/kg]. */
   compressorWork: number;
+  /** Fan work per unit core air [J/kg]. */
   fanWork: number;
+  /** Turbine work per unit core air [J/kg]. */
   turbineWork: number;
 }
 
@@ -263,6 +283,8 @@ export interface TsDiagram {
   core: TsCurve;
   bypass: TsCurve | null;
   isobars: Isobar[];
+  /** True when distinct zone-constant gas properties (c_p, γ) make the core an open cycle terminating at Station 9. */
+  isOpenCycle: boolean;
   bounds: { sMin: number; sMax: number; TMin: number; TMax: number };
 }
 

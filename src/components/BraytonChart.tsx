@@ -1,6 +1,13 @@
 import { useMemo, useState } from 'react';
 import type { CycleResult, Station, StationId, TsCoordinate } from '../engine';
-import { fmtPressure, fmtTemp, type DisplayMode, type UnitSystem } from '../utils/units';
+import {
+  fmtEntropy,
+  fmtPressure,
+  fmtTemp,
+  specificHeatToDisplay,
+  type DisplayMode,
+  type UnitSystem,
+} from '../utils/units';
 import { MathFormula } from './MathFormula';
 
 interface BraytonChartProps {
@@ -91,8 +98,10 @@ export function BraytonChart({
       {/* Header + Legend */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
-          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink">
-            Brayton Cycle <MathFormula tex="T\text{-}s" className="ml-1" /> Diagram
+          <h2 className="text-xs font-semibold tracking-wider text-ink">
+            <span className="uppercase">Brayton Cycle</span>{' '}
+            <MathFormula tex="T\text{-}s" className="normal-case" />{' '}
+            <span className="uppercase">Diagram</span>
           </h2>
           <span className="rounded border border-panel-border bg-obsidian px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
             {displayMode === 'compare' ? 'Real + Ideal' : displayMode}
@@ -112,7 +121,7 @@ export function BraytonChart({
           )}
           {tsIdeal && (
             <span className="inline-flex items-center gap-1.5">
-              <span className="h-0 w-3.5 border-t border-dashed border-cold" />
+              <span className="h-0 w-3.5 border-t border-dashed border-[#A78BFA]" />
               Ideal
             </span>
           )}
@@ -189,19 +198,19 @@ export function BraytonChart({
                 <path
                   d={polylinePath(tsIdeal.core.points, sx, sy)}
                   fill="none"
-                  stroke="#38BDF8"
+                  stroke="#A78BFA"
                   strokeWidth="1.6"
                   strokeDasharray="5 4"
-                  opacity="0.72"
+                  opacity="0.82"
                 />
                 {tsIdeal.bypass && (
                   <path
                     d={polylinePath(tsIdeal.bypass.points, sx, sy)}
                     fill="none"
-                    stroke="#38BDF8"
+                    stroke="#A78BFA"
                     strokeWidth="1.2"
                     strokeDasharray="2 3"
-                    opacity="0.45"
+                    opacity="0.55"
                   />
                 )}
               </g>
@@ -257,7 +266,9 @@ export function BraytonChart({
             <g fontFamily="JetBrains Mono, monospace" fontSize="10" fill="#9CA3AF" textAnchor="middle">
               {sTicks.map((s) => (
                 <text key={`xt-${s}`} x={sx(s)} y={PAD.top + PH + 15}>
-                  {Math.round(s)}
+                  {unitSystem === 'Imperial'
+                    ? specificHeatToDisplay(s, unitSystem).toFixed(2)
+                    : Math.round(s)}
                 </text>
               ))}
             </g>
@@ -271,7 +282,7 @@ export function BraytonChart({
               fontSize="10"
               fill="#9CA3AF"
             >
-              Specific Entropy Δs [J/(kg·K)]
+              Specific Entropy Δs [{unitSystem === 'SI' ? 'J/(kg·K)' : 'Btu/(lbm·°R)'}]
             </text>
             <text
               x={14}
@@ -308,7 +319,7 @@ export function BraytonChart({
               const color =
                 st.stream === 'bypass'
                   ? '#38BDF8'
-                  : st.id === '6' || st.id === '9'
+                  : st.id === '7' || st.id === '9'
                     ? '#EF4444'
                     : st.id === '4' || st.id === '5'
                       ? '#F97316'
@@ -367,12 +378,13 @@ export function BraytonChart({
                 {unitSystem === 'SI' ? 'kPa' : 'psia'}
               </span>
               <span>
-                s: <strong className="text-ink">{hoveredStation.s.toFixed(1)}</strong> J/kg·K
+                s: <strong className="text-ink">{fmtEntropy(hoveredStation.s, unitSystem).value}</strong>{' '}
+                {unitSystem === 'SI' ? 'J/kg·K' : 'Btu/lbm·°R'}
               </span>
               <span>
                 Δs:{' '}
                 <strong className={hoveredStation.deltaS > 1e-3 ? 'text-combustion' : 'text-nominal'}>
-                  {hoveredStation.deltaS >= 0 ? `+${hoveredStation.deltaS.toFixed(1)}` : hoveredStation.deltaS.toFixed(1)}
+                  {fmtEntropy(hoveredStation.deltaS, unitSystem, true).value}
                 </strong>
               </span>
             </div>
@@ -384,8 +396,10 @@ export function BraytonChart({
       <div className="tabular-telemetry flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
         <span>
           {displayMode === 'compare'
-            ? 'Rightward shift from dashed ideal curve shows entropy generation (Δs > 0)'
-            : 'Hover or click station nodes to inspect thermodynamic state'}
+            ? 'Irreversibility tilts compression/expansion legs rightward (Δs_irr > 0); distinct hot-gas c_p shifts combustor Δs and leaves Real core open at ST 9'
+            : tsPrimary?.isOpenCycle
+              ? 'Open-cycle gas path terminates at ST 9 (piecewise zone-constant c_p)'
+              : 'Hover or click station nodes to inspect thermodynamic state'}
         </span>
         {tsPrimary && (
           <span>

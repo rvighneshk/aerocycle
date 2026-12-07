@@ -1,15 +1,19 @@
 /**
- * AeroCycle — physics kernel benchmark suite.
+ * AeroCycle — physics kernel verification & validation suite.
  *
- * Reference values come from `scripts/reference_hand_calcs.py`, an independent
- * (Python) implementation of:
- *   • Mattingly, "Elements of Gas Turbine Propulsion", Ch. 5 closed-form ideal
- *     parametric relations (τ-notation) — ideal turbojet / afterburning turbojet /
- *     separate-exhaust turbofan, using the textbook's SI example inputs
- *     (T0 = 216.7 K, Tt4 = 1666.7 K, Tt7 = 2222.2 K, h_PR = 42 800 kJ/kg).
- *   • Hill & Peterson / Saravanamuttoo station-by-station real-cycle hand procedure
- *     (η_d, η_c, η_t, η_m, η_b, π_b, convergent-nozzle choke check + pressure thrust).
- * Benchmark tolerance per spec §7 Milestone 1: < 0.5 %.
+ * Test categories are explicitly separated to distinguish V&V rigour:
+ *   1. Analytical Ideal Cycle Verification — compares station-by-station solver
+ *      against Mattingly Ch. 5 closed-form dimensionless τ-relations.
+ *   2. Cross-Language Implementation Parity — compares TypeScript `solveCycle`
+ *      against procedural Python `scripts/reference_hand_calcs.py` (default
+ *      298.15 K LHV datum + ground-frame wake-consistent propulsive power).
+ *   3. Textbook Convention Sensitivity — quantifies 298.15 K vs 0 K datum and
+ *      (1+f) vs constant-mass-flow conventions on Saravanamuttoo Ex. 3.1 inputs.
+ *   4. Independent Compressible-Flow Validation — NACA Report 1135 isentropic
+ *      Area-Mach relation A/A*(M, γ) and choking boundary continuity.
+ *   5. Thermodynamic & Physical Invariants — First-Law, Second-Law, and
+ *      ground-frame efficiency boundedness (0 ≤ η_p ≤ 1) across Mach 0–3.
+ *   6. Boundary Conditions & Numerical Robustness Fuzz Matrix.
  */
 import { describe, expect, it } from 'vitest';
 import { solveCycle, solveIdealAndReal, criticalPressureRatio, solveNozzle } from './solver';
@@ -113,9 +117,9 @@ const HIGH_BYPASS_REAL_TF: Partial<EngineInputs> = {
 };
 
 /* ═════════════════════════════════════════════════════════════════════════
- * 1. Ideal turbojet — Mattingly closed form
+ * 1. Analytical Ideal Verification — Dry turbojet (Mattingly Ch. 5)
  * ═════════════════════════════════════════════════════════════════════════ */
-describe('Benchmark 1 — Ideal turbojet (Mattingly Ch. 5, M0 = 2, πc = 10)', () => {
+describe('Analytical Ideal Verification 1 — Dry turbojet (Mattingly Ch. 5, M0 = 2, πc = 10)', () => {
   const r = solveCycle(MATTINGLY_IDEAL_TJ);
   const p = perf(r);
 
@@ -171,10 +175,10 @@ describe('Benchmark 1 — Ideal turbojet (Mattingly Ch. 5, M0 = 2, πc = 10)', (
 });
 
 /* ═════════════════════════════════════════════════════════════════════════
- * 2. Ideal afterburning turbojet — Mattingly closed form
+ * 2. Analytical Ideal Verification — Afterburning turbojet (Mattingly Ch. 5)
  * ═════════════════════════════════════════════════════════════════════════ */
-describe('Benchmark 2 — Ideal afterburning turbojet (Mattingly Ch. 5, Tt7 = 2222.2 K)', () => {
-  const r = solveCycle({ ...MATTINGLY_IDEAL_TJ, afterburner: true, Tt6: 2222.2 });
+describe('Analytical Ideal Verification 2 — Afterburning turbojet (Mattingly Ch. 5, Tt7 = 2222.2 K)', () => {
+  const r = solveCycle({ ...MATTINGLY_IDEAL_TJ, afterburner: true, Tt7: 2222.2 });
   const p = perf(r);
 
   it('reproduces jet velocity, total fuel–air ratio, thrust and TSFC', () => {
@@ -198,17 +202,17 @@ describe('Benchmark 2 — Ideal afterburning turbojet (Mattingly Ch. 5, Tt7 = 22
     expect(p.etaTh).toBeLessThan(dry.etaTh);
   });
 
-  it('station 6 is isobaric heat addition', () => {
-    expect(st(r, '6').P0).toBeCloseTo(st(r, '5').P0, 8);
-    expect(st(r, '6').tags).toEqual(expect.arrayContaining(['HEAT ADDITION', 'ISOBARIC']));
-    expect(st(r, '6').deltaS).toBeGreaterThan(0);
+  it('station 7 (SAE AS755 afterburner exit) is isobaric heat addition', () => {
+    expect(st(r, '7').P0).toBeCloseTo(st(r, '5').P0, 8);
+    expect(st(r, '7').tags).toEqual(expect.arrayContaining(['HEAT ADDITION', 'ISOBARIC']));
+    expect(st(r, '7').deltaS).toBeGreaterThan(0);
   });
 });
 
 /* ═════════════════════════════════════════════════════════════════════════
- * 3. Ideal separate-exhaust turbofan — Mattingly closed form
+ * 3. Analytical Ideal Verification — Separate-exhaust turbofan (Mattingly Ch. 5)
  * ═════════════════════════════════════════════════════════════════════════ */
-describe('Benchmark 3 — Ideal separate-exhaust turbofan (Mattingly Ch. 5, α = 8, πf = 2, πc = 24)', () => {
+describe('Analytical Ideal Verification 3 — Separate-exhaust turbofan (Mattingly Ch. 5, α = 8, πf = 2, πc = 24)', () => {
   const r = solveCycle({
     ...MATTINGLY_IDEAL_TJ,
     engineType: 'turbofan',
@@ -229,9 +233,10 @@ describe('Benchmark 3 — Ideal separate-exhaust turbofan (Mattingly Ch. 5, α =
     expectRel(st(r, '19').velocity, 404.07549);
   });
 
-  it('reproduces specific thrust (core & total basis), TSFC and efficiencies', () => {
-    expectRel(p.specificThrust, 1859.21666);
-    expectRel(p.specificThrustTotal, 206.57963);
+  it('reproduces specific thrust (total-air primary & core basis), TSFC and efficiencies', () => {
+    expectRel(p.specificThrust, 206.57963);
+    expectRel(p.specificThrustCore, 1859.21666);
+    expectRel(p.grossThrust - p.ramDrag, p.specificThrust, 1e-12);
     expectRel(p.f, 0.024892875);
     expectRel(p.tsfc, 1.33889e-5);
     expectRel(p.etaTh, 0.64244337);
@@ -253,13 +258,13 @@ describe('Benchmark 3 — Ideal separate-exhaust turbofan (Mattingly Ch. 5, α =
 });
 
 /* ═════════════════════════════════════════════════════════════════════════
- * 4. Real turbojet — Saravanamuttoo / Hill & Peterson hand procedure
+ * 4. Cross-Language Parity & Convention Sensitivity — Real turbojet (VAL-05)
  * ═════════════════════════════════════════════════════════════════════════ */
-describe('Benchmark 4 — Real turbojet with choked convergent nozzle (Saravanamuttoo Ex. 3.1-style)', () => {
+describe('Cross-Language Parity 4 — Real turbojet with choked convergent nozzle (Saravanamuttoo Ex. 3.1 inputs, 298.15 K datum)', () => {
   const r = solveCycle(SARAVANAMUTTOO_REAL_TJ);
   const p = perf(r);
 
-  it('reproduces intake and compressor delivery states (T01 = 256.9 K textbook)', () => {
+  it('reproduces intake and compressor delivery states', () => {
     expectRel(p.u0, 260.0);
     expectRel(st(r, '2').T0, 256.93184);
     expectRel(st(r, '2').P0, 41_928.186);
@@ -267,32 +272,45 @@ describe('Benchmark 4 — Real turbojet with choked convergent nozzle (Saravanam
     expectRel(st(r, '3').P0, 335_425.49);
   });
 
-  it('reproduces burner, fuel–air ratio and turbine exit', () => {
+  it('reproduces burner (298.15 K LHV datum), fuel–air ratio and turbine exit', () => {
     expectRel(st(r, '4').P0, 315_299.96);
-    expectRel(p.f, 0.021501147);
-    expectRel(st(r, '5').T0, 992.55206);
-    expectRel(st(r, '5').P0, 134_336.58);
+    expectRel(p.f, 0.02028776, 1e-6);
+    expectRel(st(r, '5').T0, 992.30535, 1e-6);
+    expectRel(st(r, '5').P0, 134_184.71, 1e-6);
   });
 
-  it('detects the choked nozzle and computes exit state + pressure thrust', () => {
+  it('detects choked convergent nozzle, tags SONIC EXIT, and computes pressure thrust', () => {
     const n = r.nozzles.core!;
     expect(n.choked).toBe(true);
     expectRel(n.criticalPressureRatio, 1.91907872);
-    expectRel(n.npr, 5.06930481);
-    expectRel(n.exitT, 850.75891);
-    expectRel(n.exitP, 70_000.556);
-    expectRel(n.exitVelocity, 570.57609);
+    expectRel(n.npr, 5.06357396);
+    expectRel(n.exitT, 850.54744);
+    expectRel(n.exitP, 69_921.42);
+    expectRel(n.exitVelocity, 570.50517);
     expect(n.exitMach).toBe(1);
-    expectRel(n.pressureThrust, 271.64831);
-    expect(st(r, '9').tags).toEqual(expect.arrayContaining(['CHOKED FLOW', 'UNDEREXPANDED', 'NON-ISENTROPIC']));
+    expect(n.areaRatio).toBeCloseTo(1, 12);
+    expectRel(n.pressureThrust, 271.10487);
+    expect(st(r, '9').tags).toEqual(expect.arrayContaining(['CHOKED FLOW', 'UNDEREXPANDED', 'SONIC EXIT', 'NON-ISENTROPIC']));
+    expect(st(r, '9').tags).not.toContain('SUBSONIC EXIT');
   });
 
-  it('reproduces specific thrust, TSFC and efficiencies', () => {
-    expectRel(p.specificThrust, 594.49244);
-    expectRel(p.tsfc, 3.6167234e-5);
-    expectRel(p.etaTh, 0.34919011);
-    expectRel(p.etaP, 0.47765997);
-    expectRel(p.etaO, 0.16679414);
+  it('reproduces specific thrust, TSFC and ground-frame efficiencies', () => {
+    expectRel(p.specificThrust, 593.18431, 1e-6);
+    expectRel(p.tsfc, 3.4201444e-5, 1e-6);
+    expectRel(p.etaTh, 0.36980309, 1e-6);
+    expectRel(p.etaP, 0.47658530, 1e-6);
+    expectRel(p.etaO, 0.17624272, 1e-6);
+    expect(p.etaO).toBeCloseTo(p.etaTh * p.etaP, 12);
+  });
+
+  it('matches Mattingly 0 K enthalpy datum mode when enthalpyDatum = 0K (VAL-05)', () => {
+    const r0 = solveCycle({ ...SARAVANAMUTTOO_REAL_TJ, enthalpyDatum: '0K' });
+    const p0 = perf(r0);
+    expectRel(p0.f, 0.021501147, 1e-6);
+    expectRel(p0.specificThrust, 594.49244, 1e-6);
+    expectRel(p0.tsfc, 3.6167234e-5, 1e-6);
+    // 298.15 K datum reduces f and TSFC by ~5.4% relative to 0 K datum
+    expect(p.tsfc).toBeLessThan(p0.tsfc);
   });
 
   it('generates entropy in every irreversible component', () => {
@@ -311,13 +329,13 @@ describe('Benchmark 4 — Real turbojet with choked convergent nozzle (Saravanam
 });
 
 /* ═════════════════════════════════════════════════════════════════════════
- * 5. Real afterburning turbojet
+ * 5. Cross-Language Parity — Synthetic real afterburning turbojet
  * ═════════════════════════════════════════════════════════════════════════ */
-describe('Benchmark 5 — Real afterburning turbojet (T06 = 1800 K, π_ab = 0.97, η_ab = 0.95)', () => {
+describe('Cross-Language Parity 5 — Synthetic real afterburning turbojet (T07 = 1800 K, π_ab = 0.97, η_ab = 0.95)', () => {
   const r = solveCycle({
     ...SARAVANAMUTTOO_REAL_TJ,
     afterburner: true,
-    Tt6: 1800,
+    Tt7: 1800,
     etaAB: 0.95,
     piAB: 0.97,
     gammaAB: 1.3,
@@ -325,10 +343,10 @@ describe('Benchmark 5 — Real afterburning turbojet (T06 = 1800 K, π_ab = 0.97
   });
   const p = perf(r);
 
-  it('reproduces afterburner fuel–air ratio and exit pressure', () => {
-    expectRel(p.fAB, 0.029023974);
-    expectRel(st(r, '6').P0, 130_306.48);
-    expectRel(p.fTotal, 0.021501147 + 0.029023974);
+  it('reproduces afterburner fuel–air ratio and exit pressure (Station 7)', () => {
+    expectRel(p.fAB, 0.02797441, 1e-6);
+    expectRel(st(r, '7').P0, 130_159.17, 1e-6);
+    expectRel(p.fTotal, 0.02028776 + 0.02797441, 1e-6);
   });
 
   it('reproduces the choked reheat nozzle', () => {
@@ -336,31 +354,31 @@ describe('Benchmark 5 — Real afterburning turbojet (T06 = 1800 K, π_ab = 0.97
     expect(n.choked).toBe(true);
     expectRel(n.criticalPressureRatio, 1.89644554);
     expectRel(n.exitT, 1565.21739);
-    expectRel(n.exitP, 68_710.900);
+    expectRel(n.exitP, 68_633.22, 1e-5);
     expectRel(n.exitVelocity, 764.28995);
-    expectRel(n.pressureThrust, 379.42);
-    expectRel(n.massFlowRatio, 1.05052512);
+    expectRel(n.pressureThrust, 378.33367, 1e-5);
+    expectRel(n.massFlowRatio, 1.04826217, 1e-6);
   });
 
   it('reproduces specific thrust, TSFC and efficiencies', () => {
-    expectRel(p.specificThrust, 922.32579);
-    expectRel(p.tsfc, 5.4780124e-5);
-    expectRel(p.etaTh, 0.29000813);
-    expectRel(p.etaP, 0.37971949);
-    expectRel(p.etaO, 0.11012174);
+    expectRel(p.specificThrust, 919.50992, 1e-6);
+    expectRel(p.tsfc, 5.248684e-5, 1e-6);
+    expectRel(p.etaTh, 0.30331805, 1e-6);
+    expectRel(p.etaP, 0.37862295, 1e-6);
+    expectRel(p.etaO, 0.11484318, 1e-6);
   });
 
-  it('afterburner station uses afterburner gas properties and loses stagnation pressure', () => {
-    expect(st(r, '6').gas.gamma).toBe(1.3);
-    expect(st(r, '6').tags).toContain('NON-ISOBARIC');
-    expect(st(r, '6').P0).toBeLessThan(st(r, '5').P0);
+  it('afterburner station 7 uses afterburner gas properties and loses stagnation pressure', () => {
+    expect(st(r, '7').gas.gamma).toBe(1.3);
+    expect(st(r, '7').tags).toContain('NON-ISOBARIC');
+    expect(st(r, '7').P0).toBeLessThan(st(r, '5').P0);
   });
 });
 
 /* ═════════════════════════════════════════════════════════════════════════
- * 6. Real separate-exhaust turbofan
+ * 6. Cross-Language Parity — Synthetic real separate-exhaust turbofan
  * ═════════════════════════════════════════════════════════════════════════ */
-describe('Benchmark 6 — Real separate-exhaust high-bypass turbofan (ISA 11 km, M0 = 0.85, B = 5)', () => {
+describe('Cross-Language Parity 6 — Synthetic real high-bypass turbofan (ISA 11 km, M0 = 0.85, B = 5)', () => {
   const r = solveCycle(HIGH_BYPASS_REAL_TF);
   const p = perf(r);
 
@@ -368,6 +386,7 @@ describe('Benchmark 6 — Real separate-exhaust high-bypass turbofan (ISA 11 km,
     expectRel(r.ambient.T, 216.65, 1e-9);
     expectRel(r.ambient.P, 22_632.04, 1e-6);
     expectRel(p.u0, 250.78597);
+    expect(st(r, '2').stream).toBe('inlet');
   });
 
   it('reproduces fan, compressor, burner and turbine states', () => {
@@ -376,9 +395,9 @@ describe('Benchmark 6 — Real separate-exhaust high-bypass turbofan (ISA 11 km,
     expectRel(st(r, '13').P0, 59_100.971);
     expectRel(st(r, '3').T0, 672.99875);
     expectRel(st(r, '3').P0, 895_469.26);
-    expectRel(p.f, 0.024239906);
-    expectRel(st(r, '5').T0, 901.33052);
-    expectRel(st(r, '5').P0, 103_090.23);
+    expectRel(p.f, 0.022986626, 1e-6);
+    expectRel(st(r, '5').T0, 900.65834, 1e-6);
+    expectRel(st(r, '5').P0, 102_737.47, 1e-6);
   });
 
   it('checks both convergent nozzles for choking', () => {
@@ -386,21 +405,22 @@ describe('Benchmark 6 — Real separate-exhaust high-bypass turbofan (ISA 11 km,
     const f = r.nozzles.fan!;
     expect(c.choked).toBe(true);
     expect(f.choked).toBe(true);
-    expectRel(c.exitVelocity, 543.96468);
-    expectRel(c.pressureThrust, 245.65917);
+    expectRel(c.exitVelocity, 543.76181, 1e-6);
+    expectRel(c.pressureThrust, 244.67637, 1e-5);
     expectRel(f.exitT, 241.94542);
     expectRel(f.exitP, 30_778.210);
     expectRel(f.exitVelocity, 311.79106);
     expectRel(f.pressureThrust, 294.72415);
   });
 
-  it('reproduces specific thrust, TSFC and efficiencies', () => {
-    expectRel(p.specificThrust, 1151.77315);
-    expectRel(p.specificThrustTotal, 1151.77315 / 6);
-    expectRel(p.tsfc, 2.1045729e-5);
-    expectRel(p.etaTh, 0.45049394);
-    expectRel(p.etaP, 0.61515117);
-    expectRel(p.etaO, 0.27712187);
+  it('reproduces specific thrust (total-air primary & core basis), TSFC and efficiencies', () => {
+    expectRel(p.specificThrust, 191.65018, 1e-6);
+    expectRel(p.specificThrustCore, 1149.90108, 1e-6);
+    expectRel(p.coreThrust + p.fanThrust, p.specificThrust, 1e-12);
+    expectRel(p.tsfc, 1.999009e-5, 1e-6);
+    expectRel(p.etaTh, 0.47434561, 1e-6);
+    expectRel(p.etaP, 0.61462139, 1e-6);
+    expectRel(p.etaO, 0.29154295, 1e-6);
   });
 
   it('closes the shaft power balance: η_m · w_t = w_c + w_f', () => {
@@ -409,9 +429,9 @@ describe('Benchmark 6 — Real separate-exhaust high-bypass turbofan (ISA 11 km,
 });
 
 /* ═════════════════════════════════════════════════════════════════════════
- * 7. Real turbofan with core afterburner (F100-like)
+ * 7. Cross-Language Parity — Synthetic real afterburning turbofan
  * ═════════════════════════════════════════════════════════════════════════ */
-describe('Benchmark 7 — Real low-bypass turbofan with core afterburner (F100-like)', () => {
+describe('Cross-Language Parity 7 — Synthetic real low-bypass turbofan with core afterburner', () => {
   const r = solveCycle({
     ...HIGH_BYPASS_REAL_TF,
     afterburner: true,
@@ -420,7 +440,7 @@ describe('Benchmark 7 — Real low-bypass turbofan with core afterburner (F100-l
     piF: 3,
     bypassRatio: 0.7,
     Tt4: 1670,
-    Tt6: 2000,
+    Tt7: 2000,
     etaAB: 0.95,
     piAB: 0.97,
     gammaAB: 1.3,
@@ -431,15 +451,16 @@ describe('Benchmark 7 — Real low-bypass turbofan with core afterburner (F100-l
   const p = perf(r);
 
   it('reproduces fuel–air ratios and turbine exit', () => {
-    expectRel(p.f, 0.03056605);
-    expectRel(p.fAB, 0.028348972);
-    expectRel(st(r, '5').T0, 1245.854);
-    expectRel(st(r, '5').P0, 238_470.27);
+    expectRel(p.f, 0.02925212, 1e-6);
+    expectRel(p.fAB, 0.02731352, 1e-6);
+    expectRel(st(r, '5').T0, 1245.3125, 1e-6);
+    expectRel(st(r, '5').P0, 238_005.90, 1e-6);
   });
 
-  it('adapted core nozzle fully expands; convergent fan nozzle chokes', () => {
-    expectRel(st(r, '9').velocity, 1422.84343);
+  it('adapted core nozzle fully expands with A9/A8 > 1; convergent fan nozzle chokes', () => {
+    expectRel(st(r, '9').velocity, 1422.39245, 1e-6);
     expect(st(r, '9').P).toBeCloseTo(r.ambient.P, 6);
+    expectRel(r.nozzles.core!.areaRatio!, 2.1232973, 1e-6);
     expect(st(r, '9').tags).toEqual(expect.arrayContaining(['FULLY EXPANDED', 'SUPERSONIC EXIT']));
     expect(r.nozzles.fan!.choked).toBe(true);
     expectRel(r.nozzles.fan!.exitVelocity, 344.71604);
@@ -447,11 +468,12 @@ describe('Benchmark 7 — Real low-bypass turbofan with core afterburner (F100-l
   });
 
   it('reproduces specific thrust, TSFC and efficiencies', () => {
-    expectRel(p.specificThrust, 1402.72197);
-    expectRel(p.tsfc, 4.20005e-5);
-    expectRel(p.etaTh, 0.43349067);
-    expectRel(p.etaP, 0.33917525);
-    expectRel(p.etaO, 0.14702931);
+    expectRel(p.specificThrust, 822.88392, 1e-6);
+    expectRel(p.specificThrustCore, 1398.90267, 1e-6);
+    expectRel(p.tsfc, 4.0435721e-5, 1e-6);
+    expectRel(p.etaTh, 0.45068913, 1e-6);
+    expectRel(p.etaP, 0.33857911, 1e-6);
+    expectRel(p.etaO, 0.15259393, 1e-6);
   });
 });
 
@@ -493,11 +515,65 @@ describe('Nozzle gas dynamics', () => {
     expectRel(conv.exitT, adap.exitT, 1e-9);
   });
 
-  it('adapted (C-D) nozzle out-thrusts the choked convergent nozzle at high NPR', () => {
+  it('adapted nozzle out-thrusts the choked convergent nozzle at high NPR', () => {
     const conv = perf(solveCycle({ ...SARAVANAMUTTOO_REAL_TJ, coreNozzle: 'convergent' }));
     const adap = perf(solveCycle({ ...SARAVANAMUTTOO_REAL_TJ, coreNozzle: 'adapted' }));
     expect(adap.specificThrust).toBeGreaterThan(conv.specificThrust);
     expect(adap.pressureThrust).toBe(0);
+  });
+
+  it('matches exact NACA Report 1135 isentropic Area-Mach relation A/A*(M, γ=1.4) (VAL-03)', () => {
+    const gamma = 1.4;
+    const cases: [number, number][] = [
+      [1.0, 1.0],
+      [1.5, 24389 / 20736],
+      [2.0, 27 / 16],
+      [2.5, 675 / 256],
+      [3.0, 343 / 81],
+    ];
+    for (const [M, expectedAreaRatio] of cases) {
+      const npr = (1 + ((gamma - 1) / 2) * M * M) ** (gamma / (gamma - 1));
+      const res = solveNozzle({
+        stream: 'core',
+        type: 'adapted',
+        T0: 1200,
+        P0: 100_000 * npr,
+        Pa: 100_000,
+        gas: IDEAL_GAS,
+        eta: 1,
+        massFlowRatio: 1,
+      });
+      expectRel(res.exitMach, M, 1e-11);
+      expect(res.areaRatio).not.toBeNull();
+      expectRel(res.areaRatio!, expectedAreaRatio, 1e-11);
+    }
+  });
+
+  it('is C0 continuous across NPR = crit*(1 ± 1e-7) choking boundary (VAL-02)', () => {
+    const gas = makeGas(1.33, 1156);
+    const crit = criticalPressureRatio(1.33, 0.96);
+    const base = { stream: 'core' as const, type: 'convergent' as const, T0: 1000, Pa: 50_000, gas, eta: 0.96, massFlowRatio: 1 };
+    const below = solveNozzle({ ...base, P0: 50_000 * crit * (1 - 1e-7) });
+    const exact = solveNozzle({ ...base, P0: 50_000 * crit });
+    const above = solveNozzle({ ...base, P0: 50_000 * crit * (1 + 1e-7) });
+    expect(below.choked).toBe(false);
+    expect(below.areaRatio).toBeNull();
+    expect(exact.choked).toBe(true);
+    expect(above.choked).toBe(true);
+    expectRel(below.exitVelocity, above.exitVelocity, 1e-6);
+    expectRel(below.exitT, above.exitT, 1e-6);
+    expectRel(below.exitP, above.exitP, 1e-6);
+  });
+
+  it('rejects unphysical nozzle efficiency η_n ≤ (γ−1)/(γ+1) and P0 ≤ Pa directly (DEF-03)', () => {
+    expect(() => criticalPressureRatio(1.4, 0.16)).toThrow(RangeError);
+    expect(() => criticalPressureRatio(1.4, 1 / 6)).toThrow(RangeError);
+    expect(() =>
+      solveNozzle({ stream: 'core', type: 'convergent', T0: 1000, P0: 100_000, Pa: 100_000, gas: IDEAL_GAS, eta: 1, massFlowRatio: 1 }),
+    ).toThrow(RangeError);
+    expect(() =>
+      solveNozzle({ stream: 'core', type: 'convergent', T0: 1000, P0: 90_000, Pa: 100_000, gas: IDEAL_GAS, eta: 1, massFlowRatio: 1 }),
+    ).toThrow(RangeError);
   });
 });
 
@@ -561,6 +637,45 @@ describe('Physics invariants', () => {
       expect(perf(r).etaO).toBeLessThan(1);
     }
   });
+
+  it('static sea-level real turbojet (M0 = 0) yields positive thrust, ηp = 0, ηo = 0, finite ηth (VAL-01)', () => {
+    const r = solveCycle({ mode: 'real', engineType: 'turbojet', altitude: 0, mach0: 0, piC: 15, Tt4: 1450 });
+    expect(r.valid).toBe(true);
+    const p = perf(r);
+    expect(p.u0).toBe(0);
+    expect(p.specificThrust).toBeGreaterThan(500);
+    expect(p.etaP).toBe(0);
+    expect(p.etaO).toBe(0);
+    expect(p.etaTh).toBeGreaterThan(0.25);
+    expect(p.etaTh).toBeLessThan(0.6);
+    expect(Number.isFinite(p.tsfc)).toBe(true);
+  });
+
+  it('keeps 0 ≤ ηp ≤ 1, 0 < ηth < 1, and ηo = ηth·ηp across high-Mach real sweeps up to thrust cutoff (VAL-04)', () => {
+    for (const cfg of [
+      { engineType: 'turbojet' as const, piC: 12, Tt4: 1200 },
+      { engineType: 'turbojet' as const, piC: 15, Tt4: 1500 },
+      { engineType: 'turbofan' as const, piC: 25, piF: 1.6, bypassRatio: 5, Tt4: 1500 },
+    ]) {
+      for (let i = 0; i <= 300; i++) {
+        const mach0 = (3.0 * i) / 300;
+        const r = solveCycle({ mode: 'real', altitude: 11_000, mach0, ...cfg });
+        if (!r.valid || !r.performance) continue;
+        const p = r.performance;
+        if (p.specificThrust > 0) {
+          expect(p.etaP).toBeGreaterThanOrEqual(0);
+          expect(p.etaP).toBeLessThanOrEqual(1 + 1e-12);
+          expect(p.etaTh).toBeGreaterThan(0);
+          expect(p.etaTh).toBeLessThan(1);
+          expect(p.etaO).toBeCloseTo(p.etaTh * p.etaP, 12);
+        } else {
+          expect(Number.isNaN(p.tsfc)).toBe(true);
+          expect(Number.isNaN(p.etaP)).toBe(true);
+          expect(Number.isNaN(p.etaO)).toBe(true);
+        }
+      }
+    }
+  });
 });
 
 describe('Invalid-state guards', () => {
@@ -578,9 +693,9 @@ describe('Invalid-state guards', () => {
   });
 
   it('rejects afterburner temperature below turbine exit', () => {
-    const r = solveCycle({ ...SARAVANAMUTTOO_REAL_TJ, afterburner: true, Tt6: 800 });
+    const r = solveCycle({ ...SARAVANAMUTTOO_REAL_TJ, afterburner: true, Tt7: 800 });
     expect(r.valid).toBe(false);
-    expect(r.errors[0]).toMatch(/T06/);
+    expect(r.errors[0]).toMatch(/T07/);
   });
 
   it('rejects out-of-range inputs', () => {
@@ -591,7 +706,7 @@ describe('Invalid-state guards', () => {
   });
 
   it('warns when the fuel–air ratio exceeds stoichiometric', () => {
-    const r = solveCycle({ ...SARAVANAMUTTOO_REAL_TJ, afterburner: true, Tt6: 2400 });
+    const r = solveCycle({ ...SARAVANAMUTTOO_REAL_TJ, afterburner: true, Tt7: 2400 });
     expect(r.warnings.join(' ')).toMatch(/stoichiometric/);
   });
 
@@ -604,6 +719,49 @@ describe('Invalid-state guards', () => {
     expect(solveCycle({ mode: 'ideal', cpC: 0 }).valid).toBe(false);
     expect(solveCycle({ mode: 'ideal', gammaC: 1.0 }).valid).toBe(false);
     expect(solveCycle({ mode: 'real', cpT: -500 }).valid).toBe(false);
+  });
+
+  it('rejects negative combustor/afterburner fuel-air ratio from inverted custom cp values (DEF-02)', () => {
+    const badComb = solveCycle({ mode: 'real', piC: 8, Tt4: 520, cpC: 1400, cpT: 1000 });
+    expect(badComb.valid).toBe(false);
+    expect(badComb.errors.join(' ')).toMatch(/enthalpy rise is non-positive/i);
+
+    const badAB = solveCycle({
+      ...SARAVANAMUTTOO_REAL_TJ,
+      afterburner: true,
+      Tt7: 1050,
+      cpT: 1400,
+      cpAB: 1000,
+    });
+    expect(badAB.valid).toBe(false);
+    expect(badAB.errors.join(' ')).toMatch(/Afterburner enthalpy rise is non-positive/i);
+  });
+
+  it('rejects Infinity, NaN, low nozzle efficiency, and invalid stationMach values (VAL-09)', () => {
+    const invalidCases: Partial<EngineInputs>[] = [
+      { piC: Number.POSITIVE_INFINITY },
+      { Tt4: Number.POSITIVE_INFINITY },
+      { QR: Number.POSITIVE_INFINITY },
+      { ambientTemperatureOverride: Number.POSITIVE_INFINITY },
+      { ambientPressureOverride: Number.POSITIVE_INFINITY },
+      { mode: 'real', etaN: 0.15 },
+      { mode: 'real', engineType: 'turbofan', etaFN: 0.15 },
+      { stationMach: { '3': -0.1 } },
+      { stationMach: { '3': 1.0 } },
+      { stationMach: { '4': Number.NaN } },
+    ];
+    for (const c of invalidCases) {
+      const r = solveCycle(c);
+      expect(r.valid).toBe(false);
+      expect(r.errors.length).toBeGreaterThan(0);
+      expect(r.performance).toBeNull();
+    }
+  });
+
+  it('warns when custom cold gas properties deviate >5% from dry air R', () => {
+    const r = solveCycle({ mode: 'ideal', cpC: 1400, gammaC: 1.4 });
+    expect(r.valid).toBe(true);
+    expect(r.warnings.join(' ')).toMatch(/dry air/);
   });
 });
 
@@ -641,9 +799,9 @@ describe('Custom flight velocity & specific heat capacities', () => {
 describe('Station output contract', () => {
   const cases: [string, Partial<EngineInputs>, StationId[]][] = [
     ['turbojet dry', { engineType: 'turbojet', afterburner: false }, ['0', '2', '3', '4', '5', '9']],
-    ['turbojet wet', { engineType: 'turbojet', afterburner: true }, ['0', '2', '3', '4', '5', '6', '9']],
+    ['turbojet wet', { engineType: 'turbojet', afterburner: true }, ['0', '2', '3', '4', '5', '7', '9']],
     ['turbofan dry', { engineType: 'turbofan', afterburner: false }, ['0', '2', '13', '3', '4', '5', '9', '19']],
-    ['turbofan wet', { engineType: 'turbofan', afterburner: true }, ['0', '2', '13', '3', '4', '5', '6', '9', '19']],
+    ['turbofan wet', { engineType: 'turbofan', afterburner: true }, ['0', '2', '13', '3', '4', '5', '7', '9', '19']],
   ];
 
   for (const mode of ['ideal', 'real'] as const) {
@@ -679,14 +837,22 @@ describe('Station output contract', () => {
 });
 
 describe('T–s diagram generator', () => {
-  it('produces a closed core cycle starting and ending at the ambient state', () => {
-    const r = solveCycle(createInputs({ engineType: 'turbojet', afterburner: true }));
-    const pts = r.ts!.core.points;
-    expect(pts[0].station).toBe('a');
-    expect(pts[0].s).toBeCloseTo(0, 9);
-    expect(pts[pts.length - 1].station).toBe('a');
-    expect(pts[pts.length - 1].s).toBeCloseTo(0, 9);
-    expect(pts[pts.length - 1].T).toBeCloseTo(r.ambient.T, 9);
+  it('closes naturally for uniform-gas (Ideal) cycles with ∮ds = 0 and opens cleanly for piecewise-cp (Real) cycles (DEF-06)', () => {
+    const ideal = solveCycle(createInputs({ mode: 'ideal', engineType: 'turbojet', afterburner: true }));
+    expect(ideal.ts!.isOpenCycle).toBe(false);
+    const iPts = ideal.ts!.core.points;
+    expect(iPts[0].station).toBe('a');
+    expect(iPts[0].s).toBeCloseTo(0, 9);
+    expect(iPts[iPts.length - 1].station).toBe('a');
+    expect(iPts[iPts.length - 1].s).toBeCloseTo(0, 9);
+    expect(iPts[iPts.length - 1].T).toBeCloseTo(ideal.ambient.T, 9);
+
+    const real = solveCycle(createInputs({ mode: 'real', engineType: 'turbojet', afterburner: true }));
+    expect(real.ts!.isOpenCycle).toBe(true);
+    const rPts = real.ts!.core.points;
+    expect(rPts[0].station).toBe('a');
+    expect(rPts[rPts.length - 1].station).toBe('9');
+    expect(rPts[rPts.length - 1].s).toBeCloseTo(st(real, '9').ts.s, 9);
   });
 
   it('segment endpoints coincide with station T–s coordinates', () => {

@@ -68,7 +68,7 @@ describe('ISA standard atmosphere', () => {
     expect(hot.a).toBeGreaterThan(std.a);
   });
 
-  it('supports manual Ta / Pa overrides for non-standard testing', () => {
+  it('supports manual Ta / Pa overrides even with extreme deltaT (VAL-07)', () => {
     const amb = ambientState(10_000, 0, 223.3, 26_500);
     expect(amb.overridden).toBe(true);
     expect(amb.T).toBe(223.3);
@@ -77,11 +77,19 @@ describe('ISA standard atmosphere', () => {
     const partial = ambientState(10_000, 0, null, 30_000);
     expect(partial.T).toBeCloseTo(223.15, 10);
     expect(partial.P).toBe(30_000);
+    // Valid TaOverride succeeds even when T_std + deltaT would be non-positive
+    const extremeDelta = ambientState(11_000, -250, 288.15, 101_325);
+    expect(extremeDelta.overridden).toBe(true);
+    expect(extremeDelta.T).toBe(288.15);
+    expect(extremeDelta.P).toBe(101_325);
   });
 
-  it('rejects altitudes outside 0 – 20 km', () => {
-    expect(() => isaAtmosphere(-1)).toThrow(RangeError);
-    expect(() => isaAtmosphere(20_001)).toThrow(RangeError);
+  it('rejects altitudes outside 0 – 20 km and non-finite inputs (VAL-07)', () => {
+    expect(() => isaAtmosphere(-0.001)).toThrow(RangeError);
+    expect(() => isaAtmosphere(20_000.001)).toThrow(RangeError);
     expect(() => isaAtmosphere(Number.NaN)).toThrow(RangeError);
+    expect(() => isaAtmosphere(Number.POSITIVE_INFINITY)).toThrow(RangeError);
+    expect(() => isaAtmosphere(5_000, Number.NaN)).toThrow(RangeError);
+    expect(() => ambientState(5_000, 0, Number.POSITIVE_INFINITY, null)).toThrow(RangeError);
   });
 });

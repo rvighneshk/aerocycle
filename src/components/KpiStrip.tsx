@@ -1,5 +1,6 @@
 import type { CycleResult } from '../engine';
 import {
+  BTULBM_PER_JKG,
   fmtPercent,
   fmtSpecificThrust,
   fmtTsfc,
@@ -54,9 +55,9 @@ export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStri
   const ip = displayMode === 'compare' ? idealRef?.performance ?? null : null;
 
   const thrust = p ? fmtSpecificThrust(p.specificThrust, unitSystem) : { value: '—', unit: unitSystem === 'SI' ? 'N·s/kg' : 'lbf/(lbm/s)' };
-  const thrustTotal =
+  const thrustCore =
     p && primary.engineType === 'turbofan'
-      ? fmtSpecificThrust(p.specificThrustTotal, unitSystem)
+      ? fmtSpecificThrust(p.specificThrustCore, unitSystem)
       : null;
   const tsfc = p ? fmtTsfc(p.tsfc, unitSystem) : { value: '—', unit: unitSystem === 'SI' ? 'mg/(N·s)' : 'lbm/(lbf·h)' };
 
@@ -70,15 +71,15 @@ export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStri
     >
       <KpiCard
         label="Specific Thrust"
-        tex="F/\dot{m}_a"
+        tex={primary.engineType === 'turbofan' ? 'F/\\dot{m}_0' : 'F/\\dot{m}_a'}
         value={thrust.value}
         unit={thrust.unit}
         sublabel={
-          thrustTotal
-            ? `Total air: ${thrustTotal.value} ${thrustTotal.unit}`
+          thrustCore
+            ? `Core basis: ${thrustCore.value} ${thrustCore.unit}`
             : p && p.pressureThrust > 0
               ? `Incl. ${fmtSpecificThrust(p.pressureThrust, unitSystem).value} press.`
-              : 'Core air basis'
+              : 'Total inlet air basis'
         }
         accentClass="bg-cold"
         idealOverlay={idealThrust}
@@ -98,7 +99,13 @@ export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStri
         label="Thermal Eff."
         tex="\eta_{th}"
         value={p ? fmtPercent(p.etaTh) : '—'}
-        sublabel={p ? `ΔKE = ${(p.deltaKE / 1000).toFixed(0)} kJ/kg` : 'Cycle work / heat in'}
+        sublabel={
+          p
+            ? unitSystem === 'Imperial'
+              ? `P_jet = ${(p.propulsivePower * BTULBM_PER_JKG).toFixed(0)} Btu/lbm`
+              : `P_jet = ${(p.propulsivePower / 1000).toFixed(0)} kJ/kg`
+            : 'Jet power / energy in'
+        }
         accentClass="bg-combustion"
         idealOverlay={ip ? fmtPercent(ip.etaTh) : undefined}
       />
@@ -107,7 +114,15 @@ export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStri
         label="Propulsive Eff."
         tex="\eta_p"
         value={p ? fmtPercent(p.etaP) : '—'}
-        sublabel={p && p.u0 === 0 ? 'Static (M₀ = 0)' : 'Thrust power / ΔKE'}
+        sublabel={
+          p
+            ? p.u0 === 0
+              ? 'Static (u₀ = 0)'
+              : p.specificThrust <= 0
+                ? 'Net drag (F ≤ 0)'
+                : 'Thrust power / jet power'
+            : 'Thrust power / jet power'
+        }
         accentClass="bg-afterburner"
         idealOverlay={ip ? fmtPercent(ip.etaP) : undefined}
       />
@@ -116,7 +131,7 @@ export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStri
         label="Overall Eff."
         tex="\eta_o"
         value={p ? fmtPercent(p.etaO) : '—'}
-        sublabel="η_th × η_p"
+        sublabel={displayMode === 'compare' ? 'Ideal: P₉=Pₐ & uniform c_p' : 'η_th × η_p'}
         accentClass="bg-nominal"
         idealOverlay={ip ? fmtPercent(ip.etaO) : undefined}
       />

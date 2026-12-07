@@ -1,5 +1,5 @@
 import { ambientState, isaAtmosphere, ISA } from './isa';
-import { createInputs, DEFAULT_STATION_MACH, makeGas, TSFC_SI_TO_IMPERIAL } from './constants';
+import { createInputs, DEFAULT_STATION_MACH, makeGas, T_REF_STANDARD, TSFC_SI_TO_IMPERIAL } from './constants';
 import { buildTsDiagram, entropyChange } from './entropy';
 import { fx, kPa, par, sig, U } from './latex';
 import type {
@@ -33,8 +33,21 @@ export function stagnationPressureRatio(M: number, gamma: number): number {
 /**
  * Critical nozzle pressure ratio P0/P* for an adiabatic nozzle of efficiency η_n
  * (Hill & Peterson). Reduces to ((γ+1)/2)^(γ/(γ−1)) ≈ 1.893 for η_n = 1, γ = 1.4.
+ * Requires η_n > (γ − 1)/(γ + 1) so sonic flow is physically attainable at finite NPR.
  */
 export function criticalPressureRatio(gamma: number, etaN = 1): number {
+  if (!Number.isFinite(gamma) || !(gamma > 1)) {
+    throw new RangeError(`Specific heat ratio γ must be finite and > 1; got ${gamma}.`);
+  }
+  if (!Number.isFinite(etaN) || !(etaN > 0 && etaN <= 1)) {
+    throw new RangeError(`Nozzle efficiency η_n must lie in (0, 1]; got ${etaN}.`);
+  }
+  const etaMin = (gamma - 1) / (gamma + 1);
+  if (etaN <= etaMin + 1e-9) {
+    throw new RangeError(
+      `Nozzle efficiency η_n = ${etaN} cannot reach sonic choking for γ = ${gamma} (must exceed ${etaMin.toFixed(4)}).`,
+    );
+  }
   const base = 1 - ((1 / etaN) * (gamma - 1)) / (gamma + 1);
   return Math.pow(base, -gamma / (gamma - 1));
 }
@@ -59,10 +72,23 @@ export interface NozzleInput {
 
 /**
  * Adiabatic nozzle solver.
- *  • convergent + NPR ≥ critical → choked: M9 = 1, T9 = 2T0/(γ+1), P9 = P0/(P0/P*)cr, pressure thrust.
- *  • otherwise → full expansion to Pa: u9 = √(2 η_n cp T0 [1 − (Pa/P0)^((γ−1)/γ)]).
+ *  • convergent + NPR ≥ critical → choked: M_e = 1, T_e = 2T0/(γ+1), P_e = P0/(P0/P*)cr, pressure thrust.
+ *  • otherwise → design-adapted full expansion to Pa: u_e = √(2 η_n cp T0 [1 − (Pa/P0)^((γ−1)/γ)]).
+ * When choked (NPR ≥ critical), also computes sonic throat area A* and area ratio A_e/A* = (ρ* u*)/(ρ_e u_e).
  */
 export function solveNozzle(n: NozzleInput): NozzleResult {
+  if (
+    !Number.isFinite(n.P0) ||
+    !Number.isFinite(n.Pa) ||
+    !Number.isFinite(n.T0) ||
+    !(n.T0 > 0) ||
+    !(n.Pa > 0) ||
+    !(n.P0 > n.Pa)
+  ) {
+    throw new RangeError(
+      `Nozzle requires finite positive T0, Pa and P0 > Pa (got T0=${n.T0}, P0=${n.P0}, Pa=${n.Pa}).`,
+    );
+  }
   const { gamma: g, cp, R } = n.gas;
   const npr = n.P0 / n.Pa;
   const crit = criticalPressureRatio(g, n.eta);
@@ -81,6 +107,17 @@ export function solveNozzle(n: NozzleInput): NozzleResult {
   }
   const rho9 = P9 / (R * T9);
   const areaPerNozzleFlow = 1 / (rho9 * u9);
+  let throatAreaPerCoreFlow: number | null = null;
+  let areaRatio: number | null = null;
+  if (choked) {
+    const Tstar = (2 * n.T0) / (g + 1);
+    const Pstar = n.P0 / crit;
+    const ustar = Math.sqrt(g * R * Tstar);
+    const rhostar = Pstar / (R * Tstar);
+    const throatAreaPerNozzleFlow = 1 / (rhostar * ustar);
+    throatAreaPerCoreFlow = n.massFlowRatio * throatAreaPerNozzleFlow;
+    areaRatio = areaPerNozzleFlow / throatAreaPerNozzleFlow;
+  }
   const pressureThrust = n.massFlowRatio * (P9 - n.Pa) * areaPerNozzleFlow;
   return {
     stream: n.stream,
@@ -96,6 +133,8 @@ export function solveNozzle(n: NozzleInput): NozzleResult {
     exitVelocity: u9,
     massFlowRatio: n.massFlowRatio,
     areaPerCoreFlow: n.massFlowRatio * areaPerNozzleFlow,
+    throatAreaPerCoreFlow,
+    areaRatio,
     momentumThrust: n.massFlowRatio * u9,
     pressureThrust,
     effectiveVelocity: u9 + (P9 - n.Pa) * areaPerNozzleFlow,
@@ -108,32 +147,67 @@ export function solveNozzle(n: NozzleInput): NozzleResult {
 
 function validateInputs(x: EngineInputs, errors: string[]): void {
   const inUnit = (v: number, name: string) => {
-    if (!(v > 0 && v <= 1)) errors.push(`${name} must lie in (0, 1]; got ${v}.`);
+    if (!Number.isFinite(v) || !(v > 0 && v <= 1)) errors.push(`${name} must lie in (0, 1]; got ${v}.`);
   };
+  const inRange = (v: number, min: number, max: number, label: string, inclusiveMin = true) => {
+    const ok = Number.isFinite(v) && (inclusiveMin ? v >= min : v > min) && v <= max;
+    if (!ok) errors.push(`${label} must lie in ${inclusiveMin ? '[' : '('}${min}, ${max}]; got ${v}.`);
+  };
+
+  if (x.ambientTemperatureOverride !== null) {
+    inRange(x.ambientTemperatureOverride, 50, 1000, 'Ambient temperature override Ta [K]');
+  } else {
+    inRange(x.deltaTIsa, -100, 100, 'ISA temperature deviation ΔT [K]');
+  }
+  if (x.ambientPressureOverride !== null) {
+    inRange(x.ambientPressureOverride, 100, 1e7, 'Ambient pressure override Pa [Pa]');
+  }
+
   if (x.flightSpeedMode === 'velocity') {
     if (!Number.isFinite(x.velocity0) || x.velocity0 < 0) {
-      errors.push(`Flight velocity u0 must be ≥ 0 m/s; got ${x.velocity0}.`);
+      errors.push(`Flight velocity u0 must be finite and ≥ 0 m/s; got ${x.velocity0}.`);
     }
-  } else if (!(x.mach0 >= 0 && x.mach0 <= 5)) {
-    errors.push(`Flight Mach M0 must lie in [0, 5]; got ${x.mach0}.`);
+  } else {
+    inRange(x.mach0, 0, 5, 'Flight Mach M0');
   }
-  if (!(x.gammaC > 1) || !(x.cpC > 0)) {
+
+  if (!Number.isFinite(x.gammaC) || !(x.gammaC > 1.05 && x.gammaC <= 1.67) || !Number.isFinite(x.cpC) || !(x.cpC >= 100 && x.cpC <= 10_000)) {
     errors.push(`Invalid cold-section gas properties (γ = ${x.gammaC}, cp = ${x.cpC}).`);
   }
-  if (!(x.piC >= 1)) errors.push(`Compressor pressure ratio π_c must be ≥ 1; got ${x.piC}.`);
-  if (!(x.Tt4 > 0)) errors.push(`T04 must be positive; got ${x.Tt4}.`);
-  if (!(x.QR > 0)) errors.push(`Fuel heating value Q_R must be positive; got ${x.QR}.`);
-  if (x.engineType === 'turbofan') {
-    if (!(x.piF >= 1)) errors.push(`Fan pressure ratio π_f must be ≥ 1; got ${x.piF}.`);
-    if (!(x.bypassRatio >= 0)) errors.push(`Bypass ratio B must be ≥ 0; got ${x.bypassRatio}.`);
-    if (x.piF > x.piC) errors.push(`Fan pressure ratio π_f (${x.piF}) cannot exceed overall π_c (${x.piC}).`);
+  inRange(x.piC, 1, 200, 'Compressor pressure ratio π_c');
+  inRange(x.Tt4, 0, 5000, 'Turbine inlet temperature T04 [K]', false);
+  if (x.afterburner) {
+    inRange(x.Tt7, 0, 5000, 'Afterburner exit temperature T07 [K]', false);
   }
+  inRange(x.QR, 1e6, 2e8, 'Fuel heating value Q_R [J/kg]');
+
+  if (x.engineType === 'turbofan') {
+    inRange(x.piF, 1, 200, 'Fan pressure ratio π_f');
+    inRange(x.bypassRatio, 0, 50, 'Bypass ratio B');
+    if (Number.isFinite(x.piF) && Number.isFinite(x.piC) && x.piF > x.piC) {
+      errors.push(`Fan pressure ratio π_f (${x.piF}) cannot exceed overall π_c (${x.piC}).`);
+    }
+  }
+
+  for (const [id, mach] of Object.entries(x.stationMach)) {
+    if (mach !== undefined && (!Number.isFinite(mach) || mach < 0 || mach >= 1)) {
+      errors.push(`Assumed internal Mach number at station ${id} must lie in [0, 1); got ${mach}.`);
+    }
+  }
+
   if (x.mode === 'real') {
     inUnit(x.etaD, 'η_d');
     inUnit(x.etaB, 'η_b');
     inUnit(x.piB, 'π_b');
     inUnit(x.etaM, 'η_m');
     inUnit(x.etaN, 'η_n');
+    const coreNozzleGamma = x.afterburner ? x.gammaAB : x.gammaT;
+    if (coreNozzleGamma > 1 && Number.isFinite(coreNozzleGamma)) {
+      const minCoreEta = Math.max(0.5, (coreNozzleGamma - 1) / (coreNozzleGamma + 1) + 0.01);
+      if (Number.isFinite(x.etaN) && x.etaN < minCoreEta) {
+        errors.push(`Core nozzle efficiency η_n must be ≥ ${minCoreEta.toFixed(2)} for physically valid choking; got ${x.etaN}.`);
+      }
+    }
     if (x.efficiencyModel === 'polytropic') {
       inUnit(x.eC, 'e_c');
       inUnit(x.eT, 'e_t');
@@ -143,6 +217,12 @@ function validateInputs(x: EngineInputs, errors: string[]): void {
     }
     if (x.engineType === 'turbofan') {
       inUnit(x.etaFN, 'η_fn');
+      if (x.gammaC > 1 && Number.isFinite(x.gammaC)) {
+        const minFanEta = Math.max(0.5, (x.gammaC - 1) / (x.gammaC + 1) + 0.01);
+        if (Number.isFinite(x.etaFN) && x.etaFN < minFanEta) {
+          errors.push(`Fan nozzle efficiency η_fn must be ≥ ${minFanEta.toFixed(2)} for physically valid choking; got ${x.etaFN}.`);
+        }
+      }
       inUnit(x.efficiencyModel === 'polytropic' ? x.eF : x.etaF, x.efficiencyModel === 'polytropic' ? 'e_f' : 'η_f');
     }
     if (x.afterburner) {
@@ -153,7 +233,9 @@ function validateInputs(x: EngineInputs, errors: string[]): void {
       [x.gammaT, x.cpT, 'hot'],
       [x.gammaAB, x.cpAB, 'afterburner'],
     ] as const) {
-      if (!(g > 1) || !(cp > 0)) errors.push(`Invalid ${label}-section gas properties (γ = ${g}, cp = ${cp}).`);
+      if (!Number.isFinite(g) || !(g > 1.05 && g <= 1.67) || !Number.isFinite(cp) || !(cp >= 100 && cp <= 10_000)) {
+        errors.push(`Invalid ${label}-section gas properties (γ = ${g}, cp = ${cp}).`);
+      }
     }
   }
 }
@@ -171,42 +253,42 @@ const EXPLAIN: Record<StationId, { ideal: string; real: string }> = {
   '2': {
     ideal:
       'The inlet decelerates the flow to a low Mach number, converting kinetic energy into pressure with no losses. Stagnation temperature and pressure are both conserved (P₀₂ = P₀ₐ).',
-    real: 'The inlet decelerates the flow to a low Mach number; friction and shocks mean only a fraction η_d of the ram temperature rise is recovered as pressure. Stagnation temperature is conserved (adiabatic) but stagnation pressure falls, generating entropy.',
+    real: 'The inlet decelerates the flow to a low Mach number; friction and diffusion losses mean only a fraction ηd of the ram temperature rise is recovered as pressure. Stagnation temperature is conserved (adiabatic) while stagnation pressure falls, generating entropy (note: ηd gives πd = 1 at static M₀ = 0).',
   },
   '13': {
     ideal:
-      'The fan does isentropic work on the bypass stream, raising its stagnation pressure by π_f. This low-velocity, high-mass-flow stream produces thrust efficiently with little added kinetic energy.',
-    real: 'The fan does work on the bypass stream, but blade losses mean more work is required than the isentropic minimum (η_f < 1). The extra work appears as a higher T₀₁₃ and an entropy rise.',
+      'The fan does isentropic work on the bypass stream, raising its stagnation pressure by πf. This low-velocity, high-mass-flow stream produces thrust efficiently with little added kinetic energy.',
+    real: 'The fan does work on the bypass stream, but blade losses mean more work is required than the isentropic minimum (ηf < 1). The extra work appears as a higher T₀₁₃ and an entropy rise.',
   },
   '3': {
     ideal:
-      'Shaft work from the turbine compresses the core air isentropically by π_c. Raising the pressure ratio raises the cycle thermal efficiency, η_th = 1 − 1/(τ_r τ_c).',
-    real: 'Shaft work compresses the core air by π_c, but aerodynamic losses (η_c < 1) heat the air beyond the isentropic value. The higher T₀₃ increases compressor work and moves the state to the right on the T–s diagram.',
+      'Shaft work from the turbine compresses the core air isentropically by πc. Raising the pressure ratio raises the ideal Brayton thermal efficiency, ηth = 1 − 1/(τr τc).',
+    real: 'Shaft work compresses the core air by overall pressure ratio πc, and aerodynamic losses (ηc < 1) heat the air beyond the isentropic temperature. The higher T₀₃ increases compressor work and tilts the compression path rightward on the T–s diagram.',
   },
   '4': {
     ideal:
-      'Fuel is burned at constant pressure, raising the gas to the turbine inlet temperature T₀₄. This is the energy input of the Brayton cycle; fuel mass is neglected (f ≪ 1).',
-    real: 'Fuel is burned to reach T₀₄ with incomplete combustion (η_b) and a stagnation pressure loss (π_b < 1) from mixing and friction. The hot products have a lower γ and higher c_p than cold air.',
+      'Fuel is burned at constant pressure, raising the gas to the turbine inlet temperature T₀₄. This is the primary heat input of the Brayton cycle; fuel mass is neglected (f ≪ 1).',
+    real: 'Fuel is burned to reach T₀₄ with combustion efficiency ηb and a stagnation pressure loss (πb < 1) from mixing and friction. Hot-gas products use zone-constant cp,t and γt referenced to the standard 298.15 K LHV datum.',
   },
   '5': {
     ideal:
       'The turbine expands the hot gas isentropically, extracting exactly the work needed to drive the compressor (and fan). The remaining pressure above ambient is available for jet acceleration.',
-    real: 'The turbine extracts the compressor and fan work plus mechanical losses (η_m), and its own irreversibility (η_t < 1) means a larger pressure drop is needed for the same work. Less pressure remains for the nozzle.',
+    real: 'The turbine extracts the compressor and fan work plus mechanical losses (ηm), and its own irreversibility (ηt < 1) requires a larger pressure drop for the same work. Less pressure remains for the core nozzle.',
   },
-  '6': {
+  '7': {
     ideal:
-      'The afterburner adds heat at constant pressure downstream of the turbine, raising the jet temperature to T₀₆. Thrust rises sharply but at a high fuel cost because heat is added at low pressure.',
-    real: 'The afterburner burns extra fuel (η_ab) in the turbine exhaust, losing some stagnation pressure (π_ab). Thrust rises sharply but TSFC worsens because heat is added at low pressure.',
+      'The afterburner adds heat at constant pressure downstream of the turbine, raising the gas temperature to T₀₇ (SAE AS755 Station 7). Thrust rises sharply at a high fuel cost because heat is added at lower pressure.',
+    real: 'The afterburner burns extra fuel (ηab) in the turbine exhaust to reach T₀₇, incurring a stagnation pressure drop (πab < 1). Thrust rises sharply while TSFC worsens because reheat occurs at lower pressure.',
   },
   '9': {
     ideal:
-      'The core nozzle expands the gas isentropically to ambient pressure, converting enthalpy into jet velocity u₉. Complete expansion (P₉ = Pₐ) gives the maximum momentum thrust.',
-    real: 'The core nozzle accelerates the gas with friction losses (η_n); if the pressure ratio exceeds the critical value a convergent nozzle chokes at M₉ = 1. Any residual pressure P₉ > Pₐ then adds pressure thrust.',
+      'The core nozzle expands the gas isentropically to ambient pressure (P₉ = Pₐ), converting enthalpy into jet velocity u₉. Complete expansion yields maximum momentum thrust.',
+    real: 'The core nozzle accelerates the gas with adiabatic efficiency ηn; a convergent nozzle chokes at M₉ = 1 above the critical NPR and adds underexpanded pressure thrust (P₉ > Pₐ), while a design-adapted nozzle expands to P₉ = Pₐ with required area ratio A₉/A*.',
   },
   '19': {
     ideal:
-      'The fan nozzle expands the bypass air isentropically to ambient pressure. Its moderate velocity u₁₉ yields high propulsive efficiency.',
-    real: 'The fan nozzle accelerates the bypass air with losses (η_fn) and may choke if π_f is high. Any residual pressure above ambient adds pressure thrust.',
+      'The fan nozzle expands the bypass air isentropically to ambient pressure (P₁₉ = Pₐ). Its moderate velocity u₁₉ yields high propulsive efficiency.',
+    real: 'The fan nozzle accelerates the bypass air with efficiency ηfn and chokes at M₁₉ = 1 if NPR exceeds the critical value in convergent mode. Any residual exit pressure above ambient adds pressure thrust.',
   },
 };
 
@@ -269,6 +351,11 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
     ts: null,
   };
   if (errors.length) return result;
+  if (Math.abs(cold.R - ISA.R) / ISA.R > 0.05) {
+    warnings.push(
+      `Custom cold-gas properties imply R_c = ${fx(cold.R, 2)} J/(kg·K), differing by >5% from dry air (${fx(ISA.R, 2)} J/(kg·K)).`,
+    );
+  }
 
   const machAt = (id: StationId) =>
     inputs.stationMach[id] ?? (DEFAULT_STATION_MACH as Partial<Record<StationId, number>>)[id] ?? 0;
@@ -376,7 +463,7 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
     '2',
     'Diffuser Exit',
     'Diffuser / Inlet',
-    'core',
+    turbofan ? 'inlet' : 'core',
     '0',
     T02,
     P02,
@@ -466,20 +553,52 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
   }
   const P04 = e.piB * P03;
   const QR = inputs.QR;
+  const Tref = inputs.enthalpyDatum === '0K' ? 0 : T_REF_STANDARD;
   let f: number;
   if (ideal) {
     f = (cold.cp * (T04 - T03)) / QR;
   } else {
-    const den = e.etaB * QR - hot.cp * T04;
+    const h04 = hot.cp * (T04 - Tref);
+    const h03 = cold.cp * (T03 - Tref);
+    const num = h04 - h03;
+    const den = e.etaB * QR - h04;
     if (den <= 0) {
-      errors.push('Combustor energy balance infeasible: η_b·Q_R ≤ c_pt·T04.');
+      errors.push('Combustor energy balance infeasible: η_b·Q_R ≤ c_pt·(T04 − T_ref).');
       return result;
     }
-    f = (hot.cp * T04 - cold.cp * T03) / den;
+    if (!(num > 0)) {
+      errors.push(
+        `Combustor enthalpy rise is non-positive (c_pt·(T04 − T_ref) ≤ c_pc·(T03 − T_ref)). Check custom gas c_p values and T04 vs T03.`,
+      );
+      return result;
+    }
+    f = num / den;
   }
   if (f > 0.068) warnings.push(`Fuel–air ratio f = ${fx(f, 4)} exceeds the stoichiometric limit (~0.068) for kerosene.`);
   const ds4 = entropyChange(T03, P03, T04, P04, hot);
   const s4 = s3 + ds4;
+  const combustorSym = ideal
+    ? ['P_{04} = P_{03}', 'f = \\frac{c_p\\,(T_{04}-T_{03})}{Q_R}']
+    : Tref > 0
+      ? [
+          'P_{04} = \\pi_b\\,P_{03}',
+          'f = \\frac{c_{pt}(T_{04}-T_{\\text{ref}}) - c_{pc}(T_{03}-T_{\\text{ref}})}{\\eta_b Q_R - c_{pt}(T_{04}-T_{\\text{ref}})}',
+        ]
+      : ['P_{04} = \\pi_b\\,P_{03}', 'f = \\frac{c_{pt}T_{04} - c_{pc}T_{03}}{\\eta_b Q_R - c_{pt}T_{04}}'];
+  const combustorSub = ideal
+    ? [
+        `P_{04} = ${kPa(P04)}${U.kPa}`,
+        `f = \\frac{${fx(cold.cp, 1)}\\,(${fx(T04, 2)}-${fx(T03, 2)})}{${sig(QR / 1e6, 5)}\\times10^{6}} = ${fx(f, 5)}`,
+      ]
+    : Tref > 0
+      ? [
+          `P_{04} = ${fx(e.piB, 3)}\\cdot ${kPa(P03)} = ${kPa(P04)}${U.kPa}`,
+          `f = \\frac{${fx(hot.cp, 1)}\\,(${fx(T04, 2)}-${fx(Tref, 2)}) - ${fx(cold.cp, 1)}\\,(${fx(T03, 2)}-${fx(Tref, 2)})}{${fx(e.etaB, 3)}\\cdot ${sig(QR / 1e6, 5)}\\times10^{6} - ${fx(hot.cp, 1)}\\,(${fx(T04, 2)}-${fx(Tref, 2)})} = ${fx(f, 5)}`,
+        ]
+      : [
+          `P_{04} = ${fx(e.piB, 3)}\\cdot ${kPa(P03)} = ${kPa(P04)}${U.kPa}`,
+          `f = \\frac{${fx(hot.cp, 1)}\\cdot ${fx(T04, 2)} - ${fx(cold.cp, 1)}\\cdot ${fx(T03, 2)}}{${fx(e.etaB, 3)}\\cdot ${sig(QR / 1e6, 5)}\\times10^{6} - ${fx(hot.cp, 1)}\\cdot ${fx(T04, 2)}} = ${fx(f, 5)}`,
+        ];
   internal(
     '4',
     'Combustor Exit',
@@ -492,18 +611,8 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
     s4,
     ds4,
     ['HEAT ADDITION', ideal ? 'ISOBARIC' : e.piB < 1 ? 'NON-ISOBARIC' : 'ISOBARIC'],
-    ideal
-      ? ['P_{04} = P_{03}', 'f = \\frac{c_p\\,(T_{04}-T_{03})}{Q_R}']
-      : ['P_{04} = \\pi_b\\,P_{03}', 'f = \\frac{c_{pt}T_{04} - c_{pc}T_{03}}{\\eta_b Q_R - c_{pt}T_{04}}'],
-    ideal
-      ? [
-          `P_{04} = ${kPa(P04)}${U.kPa}`,
-          `f = \\frac{${fx(cold.cp, 1)}\\,(${fx(T04, 2)}-${fx(T03, 2)})}{${sig(QR / 1e6, 5)}\\times10^{6}} = ${fx(f, 5)}`,
-        ]
-      : [
-          `P_{04} = ${fx(e.piB, 3)}\\cdot ${kPa(P03)} = ${kPa(P04)}${U.kPa}`,
-          `f = \\frac{${fx(hot.cp, 1)}\\cdot ${fx(T04, 2)} - ${fx(cold.cp, 1)}\\cdot ${fx(T03, 2)}}{${fx(e.etaB, 3)}\\cdot ${sig(QR / 1e6, 5)}\\times10^{6} - ${fx(hot.cp, 1)}\\cdot ${fx(T04, 2)}} = ${fx(f, 5)}`,
-        ],
+    combustorSym,
+    combustorSub,
   );
 
   /* ── Station 5: turbine ───────────────────────────────────────────────── */
@@ -565,7 +674,7 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
     internal('5', 'Turbine Exit', 'Turbine', 'core', '4', T05, P05, hot, s5, ds5, ['EXPANSION', 'WORK EXTRACTION', 'ADIABATIC', isenTag(ds5)], sym, sub);
   }
 
-  /* ── Station 6: afterburner (optional) ────────────────────────────────── */
+  /* ── Station 7: afterburner (optional, SAE AS755 Station 7) ───────────── */
   let fAB = 0;
   let T0n = T05;
   let P0n = P05;
@@ -573,55 +682,76 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
   let nozzleGas = hot;
   let nozzleFrom: StationId = '5';
   if (ab) {
-    const T06 = inputs.Tt6;
-    if (!(T06 > T05)) {
-      errors.push(`Afterburner exit temperature T06 (${fx(T06, 1)} K) must exceed turbine exit T05 (${fx(T05, 1)} K).`);
+    const T07 = inputs.Tt7;
+    if (!(T07 > T05)) {
+      errors.push(`Afterburner exit temperature T07 (${fx(T07, 1)} K) must exceed turbine exit T05 (${fx(T05, 1)} K).`);
       return result;
     }
-    const P06 = e.piAB * P05;
+    const P07 = e.piAB * P05;
     if (ideal) {
-      fAB = (cold.cp * (T06 - T05)) / QR;
+      fAB = (cold.cp * (T07 - T05)) / QR;
     } else {
-      const den = e.etaAB * QR - abGas.cp * T06;
+      const h07 = abGas.cp * (T07 - Tref);
+      const h05 = hot.cp * (T05 - Tref);
+      const num = (1 + f) * (h07 - h05);
+      const den = e.etaAB * QR - h07;
       if (den <= 0) {
-        errors.push('Afterburner energy balance infeasible: η_ab·Q_R ≤ c_p,ab·T06.');
+        errors.push('Afterburner energy balance infeasible: η_ab·Q_R ≤ c_p,ab·(T07 − T_ref).');
         return result;
       }
-      fAB = ((1 + f) * (abGas.cp * T06 - hot.cp * T05)) / den;
+      if (!(num > 0)) {
+        errors.push(
+          `Afterburner enthalpy rise is non-positive (c_p,ab·(T07 − T_ref) ≤ c_pt·(T05 − T_ref)). Check custom gas c_p values and T07 vs T05.`,
+        );
+        return result;
+      }
+      fAB = num / den;
     }
     if (f + fAB > 0.068) warnings.push(`Total fuel–air ratio ${fx(f + fAB, 4)} exceeds the stoichiometric limit (~0.068).`);
-    const ds = entropyChange(T05, P05, T06, P06, abGas);
-    const s6 = s5 + ds;
+    const ds = entropyChange(T05, P05, T07, P07, abGas);
+    const s7 = s5 + ds;
+    const abSym = ideal
+      ? ['P_{07} = P_{05}', 'f_{ab} = \\frac{c_p\\,(T_{07}-T_{05})}{Q_R}']
+      : Tref > 0
+        ? [
+            'P_{07} = \\pi_{ab}\\,P_{05}',
+            'f_{ab} = \\frac{(1+f)\\left[c_{p,ab}(T_{07}-T_{\\text{ref}}) - c_{pt}(T_{05}-T_{\\text{ref}})\\right]}{\\eta_{ab} Q_R - c_{p,ab}(T_{07}-T_{\\text{ref}})}',
+          ]
+        : ['P_{07} = \\pi_{ab}\\,P_{05}', 'f_{ab} = \\frac{(1+f)\\left(c_{p,ab}T_{07} - c_{pt}T_{05}\\right)}{\\eta_{ab} Q_R - c_{p,ab}T_{07}}'];
+    const abSub = ideal
+      ? [
+          `P_{07} = ${kPa(P07)}${U.kPa}`,
+          `f_{ab} = \\frac{${fx(cold.cp, 1)}\\,(${fx(T07, 2)}-${fx(T05, 2)})}{${sig(QR / 1e6, 5)}\\times10^{6}} = ${fx(fAB, 5)}`,
+        ]
+      : Tref > 0
+        ? [
+            `P_{07} = ${fx(e.piAB, 3)}\\cdot ${kPa(P05)} = ${kPa(P07)}${U.kPa}`,
+            `f_{ab} = \\frac{${fx(1 + f, 5)}\\left[${fx(abGas.cp, 1)}\\,(${fx(T07, 2)}-${fx(Tref, 2)}) - ${fx(hot.cp, 1)}\\,(${fx(T05, 2)}-${fx(Tref, 2)})\\right]}{${fx(e.etaAB, 3)}\\cdot ${sig(QR / 1e6, 5)}\\times10^{6} - ${fx(abGas.cp, 1)}\\,(${fx(T07, 2)}-${fx(Tref, 2)})} = ${fx(fAB, 5)}`,
+          ]
+        : [
+            `P_{07} = ${fx(e.piAB, 3)}\\cdot ${kPa(P05)} = ${kPa(P07)}${U.kPa}`,
+            `f_{ab} = \\frac{${fx(1 + f, 5)}\\left(${fx(abGas.cp, 1)}\\cdot ${fx(T07, 2)} - ${fx(hot.cp, 1)}\\cdot ${fx(T05, 2)}\\right)}{${fx(e.etaAB, 3)}\\cdot ${sig(QR / 1e6, 5)}\\times10^{6} - ${fx(abGas.cp, 1)}\\cdot ${fx(T07, 2)}} = ${fx(fAB, 5)}`,
+          ];
     internal(
-      '6',
+      '7',
       'Afterburner Exit',
       'Afterburner',
       'core',
       '5',
-      T06,
-      P06,
+      T07,
+      P07,
       abGas,
-      s6,
+      s7,
       ds,
       ['HEAT ADDITION', ideal ? 'ISOBARIC' : e.piAB < 1 ? 'NON-ISOBARIC' : 'ISOBARIC'],
-      ideal
-        ? ['P_{06} = P_{05}', 'f_{ab} = \\frac{c_p\\,(T_{06}-T_{05})}{Q_R}']
-        : ['P_{06} = \\pi_{ab}\\,P_{05}', 'f_{ab} = \\frac{(1+f)\\left(c_{p,ab}T_{06} - c_{pt}T_{05}\\right)}{\\eta_{ab} Q_R - c_{p,ab}T_{06}}'],
-      ideal
-        ? [
-            `P_{06} = ${kPa(P06)}${U.kPa}`,
-            `f_{ab} = \\frac{${fx(cold.cp, 1)}\\,(${fx(T06, 2)}-${fx(T05, 2)})}{${sig(QR / 1e6, 5)}\\times10^{6}} = ${fx(fAB, 5)}`,
-          ]
-        : [
-            `P_{06} = ${fx(e.piAB, 3)}\\cdot ${kPa(P05)} = ${kPa(P06)}${U.kPa}`,
-            `f_{ab} = \\frac{${fx(1 + f, 5)}\\left(${fx(abGas.cp, 1)}\\cdot ${fx(T06, 2)} - ${fx(hot.cp, 1)}\\cdot ${fx(T05, 2)}\\right)}{${fx(e.etaAB, 3)}\\cdot ${sig(QR / 1e6, 5)}\\times10^{6} - ${fx(abGas.cp, 1)}\\cdot ${fx(T06, 2)}} = ${fx(fAB, 5)}`,
-          ],
+      abSym,
+      abSub,
     );
-    T0n = T06;
-    P0n = P06;
-    sN = s6;
+    T0n = T07;
+    P0n = P07;
+    sN = s7;
     nozzleGas = abGas;
-    nozzleFrom = '6';
+    nozzleFrom = '7';
   }
 
   /* ── Nozzles ──────────────────────────────────────────────────────────── */
@@ -656,9 +786,9 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
     explanation: EXPLAIN['9'][inputs.mode],
     ...nozzleLatex(core, {
       exit: '9',
-      inlet: nozzleFrom === '6' ? '06' : '05',
-      gamma: ideal ? '\\gamma' : nozzleFrom === '6' ? '\\gamma_{ab}' : '\\gamma_t',
-      cp: ideal ? 'c_p' : nozzleFrom === '6' ? 'c_{p,ab}' : 'c_{pt}',
+      inlet: nozzleFrom === '7' ? '07' : '05',
+      gamma: ideal ? '\\gamma' : nozzleFrom === '7' ? '\\gamma_{ab}' : '\\gamma_t',
+      cp: ideal ? 'c_p' : nozzleFrom === '7' ? 'c_{p,ab}' : 'c_{pt}',
       eta: '\\eta_n',
       etaValue: e.etaN,
       mass: ideal ? '' : ab ? '(1+f+f_{ab})' : '(1+f)',
@@ -714,37 +844,54 @@ export function solveCycle(partial: Partial<EngineInputs> = {}): CycleResult {
   }
 
   /* ── Performance ──────────────────────────────────────────────────────── */
-  const coreThrust = core.momentumThrust + core.pressureThrust - u0;
-  const fanThrust = fan ? fan.momentumThrust + fan.pressureThrust - B * u0 : 0;
-  const F = coreThrust + fanThrust;
+  const coreThrustCore = core.momentumThrust + core.pressureThrust - u0;
+  const fanThrustCore = fan ? fan.momentumThrust + fan.pressureThrust - B * u0 : 0;
+  const FCore = coreThrustCore + fanThrustCore;
+  const totalAir = 1 + B;
+  const grossThrustCore =
+    core.momentumThrust +
+    core.pressureThrust +
+    (fan ? fan.momentumThrust + fan.pressureThrust : 0);
   const heatInput = fTotal * QR;
+  const fuelMass = ideal ? 0 : fTotal;
   const deltaKE =
     0.5 *
     (core.massFlowRatio * core.effectiveVelocity ** 2 +
       (fan ? fan.massFlowRatio * fan.effectiveVelocity ** 2 : 0) -
-      (1 + B) * u0 * u0);
-  if (F <= 0) warnings.push('Net thrust is zero or negative at this condition (ram drag exceeds gross thrust).');
+      totalAir * u0 * u0);
+  // Ground-frame propulsive jet power includes onboard fuel kinetic energy (½ f_tot u0²)
+  // so that p_jet = F·u0/ṁ_c + wake KE loss ≥ F·u0/ṁ_c strictly whenever F > 0.
+  const propulsivePower = deltaKE + 0.5 * fuelMass * u0 * u0;
+  const totalEnergyInput = heatInput + 0.5 * fuelMass * u0 * u0;
+  const positiveThrust = FCore > 0;
+  if (!positiveThrust) warnings.push('Net thrust is zero or negative at this condition (ram drag exceeds gross thrust).');
   if (core.choked && core.type === 'convergent') warnings.push('Core nozzle is choked (M₉ = 1) and underexpanded — pressure thrust included.');
   if (fan?.choked && fan.type === 'convergent') warnings.push('Fan nozzle is choked (M₁₉ = 1) and underexpanded — pressure thrust included.');
-  const tsfc = F > 0 ? fTotal / F : Number.NaN;
+  const tsfc = positiveThrust ? fTotal / FCore : Number.NaN;
+  const etaTh = propulsivePower > 0 ? propulsivePower / totalEnergyInput : Number.NaN;
+  const etaP = positiveThrust ? (u0 === 0 ? 0 : (FCore * u0) / propulsivePower) : Number.NaN;
+  const etaO = positiveThrust ? (u0 === 0 ? 0 : (FCore * u0) / totalEnergyInput) : Number.NaN;
   const performance: PerformanceMetrics = {
     u0,
     f,
     fAB,
     fTotal,
-    specificThrust: F,
-    specificThrustTotal: F / (1 + B),
-    coreThrust,
-    fanThrust,
-    pressureThrust: core.pressureThrust + (fan?.pressureThrust ?? 0),
+    specificThrust: FCore / totalAir,
+    specificThrustCore: FCore,
+    grossThrust: grossThrustCore / totalAir,
+    ramDrag: u0,
+    coreThrust: coreThrustCore / totalAir,
+    fanThrust: fanThrustCore / totalAir,
+    pressureThrust: (core.pressureThrust + (fan?.pressureThrust ?? 0)) / totalAir,
     tsfc,
     tsfcMg: tsfc * 1e6,
     tsfcImperial: tsfc * TSFC_SI_TO_IMPERIAL,
     heatInput,
     deltaKE,
-    etaTh: deltaKE / heatInput,
-    etaP: deltaKE > 0 ? (F * u0) / deltaKE : Number.NaN,
-    etaO: (F * u0) / heatInput,
+    propulsivePower,
+    etaTh,
+    etaP,
+    etaO,
     compressorWork: wC,
     fanWork: wF,
     turbineWork: wT,
@@ -792,7 +939,7 @@ function nozzleTags(n: NozzleResult, ds: number): ThermoTag[] {
   if (n.choked) tags.push('CHOKED FLOW');
   const Pa = n.inletP0 / n.npr;
   tags.push(n.exitP > Pa * (1 + 1e-9) ? 'UNDEREXPANDED' : 'FULLY EXPANDED');
-  tags.push(n.exitMach > 1 + 1e-9 ? 'SUPERSONIC EXIT' : 'SUBSONIC EXIT');
+  tags.push(Math.abs(n.exitMach - 1) <= 1e-6 ? 'SONIC EXIT' : n.exitMach > 1 ? 'SUPERSONIC EXIT' : 'SUBSONIC EXIT');
   return tags;
 }
 
@@ -826,14 +973,17 @@ function nozzleLatex(n: NozzleResult, s: NozzleLatexSymbols): { latexSymbolic: s
     `\\left(\\frac{P_0}{P^*}\\right)_{cr} = \\left[1-${etaVal}\\frac{${gS}-1}{${gS}+1}\\right]^{-${sig(g / (g - 1), 4)}} = ${fx(n.criticalPressureRatio, 4)}`,
   ];
   if (n.type === 'convergent' && n.choked) {
+    const rhoExit = n.exitP / (s.gas.R * n.exitT);
     sym.push(`T_{${x}} = \\frac{2\\,${T0}}{${s.gamma}+1}`);
     sub.push(`T_{${x}} = \\frac{2\\cdot ${fx(n.inletT0, 2)}}{${gS}+1} = ${fx(n.exitT, 2)}${U.K}`);
     sym.push(`P_{${x}} = ${P0} \\Big/ \\left(\\frac{P_0}{P^*}\\right)_{cr}`);
     sub.push(`P_{${x}} = \\frac{${kPa(n.inletP0)}}{${fx(n.criticalPressureRatio, 4)}} = ${kPa(n.exitP)}${U.kPa}`);
     sym.push(`u_{${x}} = \\sqrt{${s.gamma} R\\, T_{${x}}} \\quad (M_{${x}} = 1)`);
     sub.push(`u_{${x}} = \\sqrt{${gS}\\cdot ${fx(s.gas.R, 2)}\\cdot ${fx(n.exitT, 2)}} = ${fx(n.exitVelocity, 2)}${U.ms}`);
-    sym.push(`\\frac{(P_{${x}}-P_a)A_{${x}}}{\\dot m_a} = ${s.mass}\\frac{P_{${x}}-P_a}{\\rho_{${x}}\\, u_{${x}}}`);
-    sub.push(`\\frac{(P_{${x}}-P_a)A_{${x}}}{\\dot m_a} = ${fx(n.pressureThrust, 2)}${U.Nskg}`);
+    sym.push(`\\frac{(P_{${x}}-P_a)A_{${x}}}{\\dot m_c} = ${s.mass}\\frac{P_{${x}}-P_a}{\\rho_{${x}}\\, u_{${x}}}`);
+    sub.push(
+      `\\frac{(P_{${x}}-P_a)A_{${x}}}{\\dot m_c} = ${fx(n.massFlowRatio, 4)}\\cdot\\frac{(${kPa(n.exitP)}-${kPa(s.Pa)})\\times 10^3}{${fx(rhoExit, 4)}\\cdot ${fx(n.exitVelocity, 2)}} = ${fx(n.pressureThrust, 2)}${U.Nskg}`,
+    );
   } else {
     const etaS = s.ideal ? '' : `${s.eta}\\,`;
     const etaN = s.ideal ? '' : `${fx(s.etaValue, 3)}\\cdot `;
@@ -847,6 +997,12 @@ function nozzleLatex(n: NozzleResult, s: NozzleLatexSymbols): { latexSymbolic: s
     sub.push(
       `T_{${x}} = ${fx(n.inletT0, 2)} - \\frac{${par(fx(n.exitVelocity, 2))}^2}{2\\cdot ${fx(s.gas.cp, 1)}} = ${fx(n.exitT, 2)}${U.K}, \\quad M_{${x}} = ${fx(n.exitMach, 4)}`,
     );
+    if (n.choked && n.areaRatio !== null && n.throatAreaPerCoreFlow !== null) {
+      sym.push(`\\frac{A_{${x}}}{A^*} = \\frac{\\rho^* u^*}{\\rho_{${x}} u_{${x}}}`);
+      sub.push(
+        `\\frac{A_{${x}}}{A^*} = \\frac{${sig(n.areaPerCoreFlow, 5)}}{${sig(n.throatAreaPerCoreFlow, 5)}} = ${fx(n.areaRatio, 4)}`,
+      );
+    }
   }
   return { latexSymbolic: sym, latexSubstituted: sub };
 }

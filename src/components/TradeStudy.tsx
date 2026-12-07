@@ -10,6 +10,7 @@ import {
 import {
   fmtPercent,
   fmtSpecificThrust,
+  fmtTemp,
   fmtTsfc,
   type DisplayMode,
   type UnitSystem,
@@ -45,8 +46,33 @@ function makePath(pts: { x: number; y: number }[]): string {
   return pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ');
 }
 
-function fmtX(param: SweepParameter, x: number): string {
-  if (param === 'Tt4') return `${Math.round(x)} K`;
+/** Split sweep points into contiguous valid runs so invalid gaps are never bridged. */
+function contiguousPaths(
+  points: SweepPoint[],
+  getY: (pt: SweepPoint) => number,
+  sx: (x: number) => number,
+  sy: (y: number) => number,
+): string[] {
+  const paths: string[] = [];
+  let run: { x: number; y: number }[] = [];
+  for (const pt of points) {
+    const val = getY(pt);
+    if (pt.valid && Number.isFinite(val)) {
+      run.push({ x: sx(pt.x), y: sy(val) });
+    } else if (run.length > 0) {
+      if (run.length > 1) paths.push(makePath(run));
+      run = [];
+    }
+  }
+  if (run.length > 1) paths.push(makePath(run));
+  return paths;
+}
+
+function fmtX(param: SweepParameter, x: number, unitSystem: UnitSystem): string {
+  if (param === 'Tt4') {
+    const f = fmtTemp(x, unitSystem, 0);
+    return `${f.value} ${f.unit}`;
+  }
   if (param === 'mach0') return x.toFixed(2);
   return x.toFixed(1);
 }
@@ -94,11 +120,20 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
     return { min: Math.max(0, min - pad), max: max + pad };
   }, [valid]);
 
+  const effDomain = useMemo(() => {
+    const vals = valid.flatMap((p) => [p.etaTh, p.etaP, p.etaO]).filter(Number.isFinite);
+    if (vals.length === 0) return { min: 0, max: 1 };
+    const min = Math.min(0, ...vals);
+    const max = Math.max(1, ...vals);
+    return { min, max };
+  }, [valid]);
+
   const syThrust = (v: number) =>
     PAD.top + PH - ((v - thrustDomain.min) / (thrustDomain.max - thrustDomain.min)) * PH;
   const syTsfc = (v: number) =>
     PAD.top + PH - ((v - tsfcDomain.min) / (tsfcDomain.max - tsfcDomain.min)) * PH;
-  const syEff = (v: number) => PAD.top + PH - Math.min(1, Math.max(0, v)) * PH;
+  const syEff = (v: number) =>
+    PAD.top + PH - ((v - effDomain.min) / (effDomain.max - effDomain.min)) * PH;
 
   const xTicks = useMemo(() => niceTicks(xMin, xMax, 6), [xMin, xMax]);
   const thrustTicks = useMemo(
@@ -109,7 +144,10 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
     () => niceTicks(tsfcDomain.min, tsfcDomain.max, 5),
     [tsfcDomain.min, tsfcDomain.max],
   );
-  const effTicks = [0, 0.25, 0.5, 0.75, 1];
+  const effTicks = useMemo(
+    () => niceTicks(effDomain.min, effDomain.max, 5),
+    [effDomain.min, effDomain.max],
+  );
 
   const hovered: SweepPoint | null =
     hoverIdx !== null && valid[hoverIdx] ? valid[hoverIdx] : null;
@@ -176,28 +214,37 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
         </span>
       </section>
 
-      {/* Optimum Design Point Cards */}
+      {/* Sampled Sweep Extrema Cards (discrete grid) */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+        <span className="font-semibold uppercase tracking-wider text-ink/80">
+          Sampled Sweep Extrema ({sweep.points.length}-pt discrete grid)
+        </span>
+        <span>On-design parametric family (all other inputs held fixed)</span>
+      </div>
       <section className="grid grid-cols-1 gap-3 md:grid-cols-3">
         {[
           {
-            title: 'Max Specific Thrust',
+            title: 'Sampled Max Specific Thrust',
             pt: sweep.optMaxThrust,
+            atBound: sweep.optMaxThrustAtBound,
             metric: sweep.optMaxThrust
               ? `${fmtSpecificThrust(sweep.optMaxThrust.specificThrust, unitSystem).value} ${fmtSpecificThrust(sweep.optMaxThrust.specificThrust, unitSystem).unit}`
               : '—',
             accent: 'text-cold border-cold/40 bg-cold/10',
           },
           {
-            title: 'Minimum TSFC',
+            title: 'Sampled Min TSFC',
             pt: sweep.optMinTsfc,
+            atBound: sweep.optMinTsfcAtBound,
             metric: sweep.optMinTsfc
               ? `${fmtTsfc(sweep.optMinTsfc.tsfc, unitSystem).value} ${fmtTsfc(sweep.optMinTsfc.tsfc, unitSystem).unit}`
               : '—',
             accent: 'text-compression border-compression/40 bg-compression/10',
           },
           {
-            title: 'Peak Overall Efficiency',
+            title: 'Sampled Peak Overall Eff.',
             pt: sweep.optMaxEtaO,
+            atBound: sweep.optMaxEtaOAtBound,
             metric: sweep.optMaxEtaO ? fmtPercent(sweep.optMaxEtaO.etaO) : '—',
             accent: 'text-nominal border-nominal/40 bg-nominal/10',
           },
@@ -207,19 +254,24 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
             className="flex items-center justify-between gap-3 rounded-lg border border-panel-border bg-panel px-3.5 py-3"
           >
             <div>
-              <div className="flex items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-medium uppercase tracking-wider text-ink-muted">
                 <Sparkles className="h-3 w-3 text-nominal" />
                 {card.title}
+                {card.pt && card.atBound && (
+                  <span className="rounded border border-compression/40 bg-compression/10 px-1 py-0.5 text-[9px] font-semibold text-compression">
+                    At sweep bound
+                  </span>
+                )}
               </div>
               <div className="tabular-telemetry mt-1 text-lg font-semibold text-ink">{card.metric}</div>
               <div className="tabular-telemetry text-[11px] text-ink-muted">
-                {card.pt ? `at ${meta.symbol} = ${fmtX(effectiveParam, card.pt.x)}` : 'No valid point in range'}
+                {card.pt ? `at ${meta.symbol} = ${fmtX(effectiveParam, card.pt.x, unitSystem)}` : 'No valid point in range'}
               </div>
             </div>
             {card.pt && (
               <button
                 type="button"
-                onClick={() => onApplyValue(effectiveParam, Number(card.pt!.x.toFixed(3)))}
+                onClick={() => onApplyValue(effectiveParam, card.pt!.x)}
                 className={`shrink-0 rounded-md border px-2.5 py-1.5 text-[11px] font-semibold transition-opacity hover:opacity-90 ${card.accent}`}
               >
                 Apply
@@ -240,7 +292,7 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
             <div className="flex items-center gap-3 text-[11px] text-ink-muted">
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-[2px] w-3 bg-cold" />
-                F/ṁₐ
+                {inputs.engineType === 'turbofan' ? 'F/ṁ₀' : 'F/ṁₐ'}
               </span>
               <span className="inline-flex items-center gap-1.5">
                 <span className="h-[2px] w-3 bg-compression" />
@@ -255,7 +307,7 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
               className="h-[250px] w-full cursor-crosshair select-none"
               onMouseMove={handleSvgMove}
               onMouseLeave={() => setHoverIdx(null)}
-              onClick={() => hovered && onApplyValue(effectiveParam, Number(hovered.x.toFixed(3)))}
+              onClick={() => hovered && onApplyValue(effectiveParam, hovered.x)}
             >
               {/* Grid */}
               <g stroke="#1F2937" strokeWidth="1">
@@ -281,23 +333,13 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
                 />
               )}
 
-              {/* Curves */}
-              {valid.length > 1 && (
-                <>
-                  <path
-                    d={makePath(valid.map((p) => ({ x: sx(p.x), y: syThrust(p.specificThrust) })))}
-                    fill="none"
-                    stroke="#38BDF8"
-                    strokeWidth="2.2"
-                  />
-                  <path
-                    d={makePath(valid.map((p) => ({ x: sx(p.x), y: syTsfc(p.tsfc) })))}
-                    fill="none"
-                    stroke="#F59E0B"
-                    strokeWidth="2.2"
-                  />
-                </>
-              )}
+              {/* Curves (split across invalid gaps) */}
+              {contiguousPaths(sweep.points, (p) => p.specificThrust, sx, syThrust).map((d, idx) => (
+                <path key={`st-${idx}`} d={d} fill="none" stroke="#38BDF8" strokeWidth="2.2" />
+              ))}
+              {contiguousPaths(sweep.points, (p) => p.tsfc, sx, syTsfc).map((d, idx) => (
+                <path key={`tsfc-${idx}`} d={d} fill="none" stroke="#F59E0B" strokeWidth="2.2" />
+              ))}
 
               {/* Hover crosshair */}
               {hovered && (
@@ -373,7 +415,7 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
               <g fontFamily="JetBrains Mono, monospace" fontSize="9.5" fill="#9CA3AF" textAnchor="middle">
                 {xTicks.map((x) => (
                   <text key={`x1-${x}`} x={sx(x)} y={PAD.top + PH + 14}>
-                    {effectiveParam === 'Tt4' ? Math.round(x) : Number(x.toFixed(1))}
+                    {effectiveParam === 'Tt4' ? fmtTemp(x, unitSystem, 0).value : Number(x.toFixed(1))}
                   </text>
                 ))}
               </g>
@@ -386,7 +428,8 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
                 fontSize="10"
                 fill="#9CA3AF"
               >
-                {meta.label} ({meta.symbol}{meta.unit ? `, ${meta.unit}` : ''})
+                {meta.label} ({meta.symbol}
+                {effectiveParam === 'Tt4' ? `, ${unitSystem === 'SI' ? 'K' : '°R'}` : meta.unit ? `, ${meta.unit}` : ''})
               </text>
             </svg>
           </div>
@@ -426,8 +469,13 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
               className="h-[250px] w-full cursor-crosshair select-none"
               onMouseMove={handleSvgMove}
               onMouseLeave={() => setHoverIdx(null)}
-              onClick={() => hovered && onApplyValue(effectiveParam, Number(hovered.x.toFixed(3)))}
+              onClick={() => hovered && onApplyValue(effectiveParam, hovered.x)}
             >
+              <defs>
+                <clipPath id="effPlotClip">
+                  <rect x={PAD.left} y={PAD.top} width={PW} height={PH} />
+                </clipPath>
+              </defs>
               {/* Grid */}
               <g stroke="#1F2937" strokeWidth="1">
                 {effTicks.map((e) => (
@@ -452,29 +500,18 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
                 />
               )}
 
-              {/* Efficiency Curves */}
-              {valid.length > 1 && (
-                <>
-                  <path
-                    d={makePath(valid.filter((p) => Number.isFinite(p.etaTh)).map((p) => ({ x: sx(p.x), y: syEff(p.etaTh) })))}
-                    fill="none"
-                    stroke="#F97316"
-                    strokeWidth="2.1"
-                  />
-                  <path
-                    d={makePath(valid.filter((p) => Number.isFinite(p.etaP)).map((p) => ({ x: sx(p.x), y: syEff(p.etaP) })))}
-                    fill="none"
-                    stroke="#EF4444"
-                    strokeWidth="2.1"
-                  />
-                  <path
-                    d={makePath(valid.filter((p) => Number.isFinite(p.etaO)).map((p) => ({ x: sx(p.x), y: syEff(p.etaO) })))}
-                    fill="none"
-                    stroke="#10B981"
-                    strokeWidth="2.4"
-                  />
-                </>
-              )}
+              {/* Efficiency Curves (clipped, split across invalid gaps) */}
+              <g clipPath="url(#effPlotClip)">
+                {contiguousPaths(sweep.points, (p) => p.etaTh, sx, syEff).map((d, idx) => (
+                  <path key={`eth-${idx}`} d={d} fill="none" stroke="#F97316" strokeWidth="2.1" />
+                ))}
+                {contiguousPaths(sweep.points, (p) => p.etaP, sx, syEff).map((d, idx) => (
+                  <path key={`ep-${idx}`} d={d} fill="none" stroke="#EF4444" strokeWidth="2.1" />
+                ))}
+                {contiguousPaths(sweep.points, (p) => p.etaO, sx, syEff).map((d, idx) => (
+                  <path key={`eo-${idx}`} d={d} fill="none" stroke="#10B981" strokeWidth="2.4" />
+                ))}
+              </g>
 
               {/* Hover crosshair */}
               {hovered && (
@@ -519,7 +556,7 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
               <g fontFamily="JetBrains Mono, monospace" fontSize="9.5" fill="#9CA3AF" textAnchor="middle">
                 {xTicks.map((x) => (
                   <text key={`x2-${x}`} x={sx(x)} y={PAD.top + PH + 14}>
-                    {effectiveParam === 'Tt4' ? Math.round(x) : Number(x.toFixed(1))}
+                    {effectiveParam === 'Tt4' ? fmtTemp(x, unitSystem, 0).value : Number(x.toFixed(1))}
                   </text>
                 ))}
               </g>
@@ -532,7 +569,8 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
                 fontSize="10"
                 fill="#9CA3AF"
               >
-                {meta.label} ({meta.symbol}{meta.unit ? `, ${meta.unit}` : ''})
+                {meta.label} ({meta.symbol}
+                {effectiveParam === 'Tt4' ? `, ${unitSystem === 'SI' ? 'K' : '°R'}` : meta.unit ? `, ${meta.unit}` : ''})
               </text>
             </svg>
           </div>
@@ -545,11 +583,12 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
           <>
             <span className="inline-flex items-center gap-1.5 font-sans font-semibold text-ink">
               <Crosshair className="h-3.5 w-3.5 text-cold" />
-              {meta.symbol} = {fmtX(effectiveParam, hovered.x)}
+              {meta.symbol} = {fmtX(effectiveParam, hovered.x, unitSystem)}
             </span>
             <div className="flex flex-wrap items-center gap-4 text-ink-muted">
               <span>
-                F/ṁₐ: <strong className="text-cold">{fmtSpecificThrust(hovered.specificThrust, unitSystem).value}</strong>{' '}
+                {inputs.engineType === 'turbofan' ? 'F/ṁ₀' : 'F/ṁₐ'}:{' '}
+                <strong className="text-cold">{fmtSpecificThrust(hovered.specificThrust, unitSystem).value}</strong>{' '}
                 {fmtSpecificThrust(hovered.specificThrust, unitSystem).unit}
               </span>
               <span>
@@ -570,7 +609,7 @@ export function TradeStudy({ inputs, displayMode, unitSystem, onApplyValue }: Tr
         ) : (
           <span className="font-sans text-ink-muted">
             Hover across either chart to inspect sweep telemetry (dashed emerald line = current operating point{' '}
-            <strong className="font-mono text-nominal">{meta.symbol} = {fmtX(effectiveParam, currentX)}</strong>).
+            <strong className="font-mono text-nominal">{meta.symbol} = {fmtX(effectiveParam, currentX, unitSystem)}</strong>).
           </span>
         )}
       </div>

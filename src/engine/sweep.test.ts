@@ -30,7 +30,7 @@ describe('Parametric trade study sweep', () => {
     expect(res.optMaxEtaO!.etaO).toBeLessThan(0.8);
   });
 
-  it('sweeps bypass ratio in turbofan mode and lowers TSFC at higher B', () => {
+  it('sweeps bypass ratio in turbofan mode: lowers TSFC and monotonically decreases total-air F/ṁ0 (VAL-06)', () => {
     const base = createInputs({
       engineType: 'turbofan',
       mode: 'real',
@@ -43,6 +43,36 @@ describe('Parametric trade study sweep', () => {
     const res = runParametricSweep(base, { parameter: 'bypassRatio', min: 0.5, max: 8, steps: 16 });
     expect(res.validPoints.length).toBeGreaterThan(10);
     expect(res.validPoints[res.validPoints.length - 1].tsfc).toBeLessThan(res.validPoints[0].tsfc);
+    // Fundamental turbofan trade-off: total-inlet-air specific thrust F/ṁ0 decreases strictly with B
+    for (let i = 1; i < res.validPoints.length; i++) {
+      expect(res.validPoints[i].specificThrust).toBeLessThan(res.validPoints[i - 1].specificThrust);
+    }
+    // Maximum specific thrust sits at the lower B bound
+    expect(res.optMaxThrustAtBound).toBe(true);
+  });
+
+  it('marks turbofan points with πc < πf invalid rather than silently mutating πf (DEF-11)', () => {
+    const base = createInputs({
+      engineType: 'turbofan',
+      mode: 'real',
+      altitude: 11_000,
+      mach0: 0.85,
+      piC: 24,
+      piF: 3.0,
+      bypassRatio: 0.7,
+      Tt4: 1670,
+    });
+    const res = runParametricSweep(base, { parameter: 'piC', min: 2, max: 30, steps: 29 });
+    const belowPiF = res.points.filter((pt) => pt.x < 3.0);
+    expect(belowPiF.length).toBeGreaterThan(0);
+    expect(belowPiF.every((pt) => !pt.valid)).toBe(true);
+  });
+
+  it('flags boundary-clamped extrema on monotonic sweeps', () => {
+    const base = createInputs({ engineType: 'turbojet', mode: 'real', altitude: 11_000, mach0: 0.85, Tt4: 1500 });
+    const res = runParametricSweep(base, { parameter: 'piC', min: 2, max: 45, steps: 44 });
+    expect(res.optMaxThrustAtBound).toBe(false); // interior peak around πc ~ 11
+    expect(res.optMinTsfcAtBound).toBe(true); // monotonically improving at πc = 45
   });
 
   it('gracefully marks infeasible high-πc / low-Tt4 points as invalid', () => {

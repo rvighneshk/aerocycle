@@ -2,11 +2,27 @@ import { useState, type CSSProperties } from 'react';
 import { Atom, ChevronDown, ChevronRight, Gauge, Sliders, Wind } from 'lucide-react';
 import { DEFAULT_INPUTS, makeGas, type AmbientState, type EngineInputs, type FlightSpeedMode, type NozzleType } from '../engine';
 import {
+  altitudeFromDisplay,
+  altitudeToDisplay,
   fmtAltitude,
   fmtHeatingValue,
   fmtPressure,
+  fmtSpecificHeat,
   fmtTemp,
+  fmtTempDelta,
   fmtVelocity,
+  heatingValueFromDisplay,
+  heatingValueToDisplay,
+  pressureFromDisplay,
+  pressureToDisplay,
+  specificHeatFromDisplay,
+  specificHeatToDisplay,
+  tempDeltaFromDisplay,
+  tempDeltaToDisplay,
+  tempFromDisplay,
+  tempToDisplay,
+  velocityFromDisplay,
+  velocityToDisplay,
   type DisplayMode,
   type UnitSystem,
 } from '../utils/units';
@@ -29,6 +45,10 @@ interface SliderControlProps {
   displayValue: string;
   unit?: string;
   accent?: string;
+  /** Optional display-unit bidirectional converters for the numeric input box. */
+  toDisplay?: (si: number) => number;
+  fromDisplay?: (disp: number) => number;
+  inputDecimals?: number;
   onChange: (value: number) => void;
 }
 
@@ -42,6 +62,9 @@ function SliderControl({
   displayValue,
   unit,
   accent = '#38BDF8',
+  toDisplay,
+  fromDisplay,
+  inputDecimals = 4,
   onChange,
 }: SliderControlProps) {
   const pct = Math.min(100, Math.max(0, ((value - min) / (max - min)) * 100));
@@ -49,6 +72,11 @@ function SliderControl({
     '--slider-accent': accent,
     background: `linear-gradient(to right, ${accent} 0%, ${accent} ${pct}%, #1f2937 ${pct}%, #1f2937 100%)`,
   } as CSSProperties;
+
+  const dispVal = toDisplay ? toDisplay(value) : value;
+  const dispMin = toDisplay ? toDisplay(min) : min;
+  const dispMax = toDisplay ? toDisplay(max) : max;
+  const dispStep = toDisplay ? Math.abs(toDisplay(min + step) - toDisplay(min)) : step;
 
   return (
     <div className="space-y-1.5">
@@ -75,18 +103,19 @@ function SliderControl({
         />
         <input
           type="number"
-          min={min}
-          max={max}
-          step={step}
-          value={Number(value.toFixed(4))}
+          min={Number(dispMin.toFixed(inputDecimals))}
+          max={Number(dispMax.toFixed(inputDecimals))}
+          step={Number(Math.max(dispStep, 1e-4).toFixed(inputDecimals))}
+          value={Number(dispVal.toFixed(inputDecimals))}
           onChange={(e) => {
             const parsed = parseFloat(e.target.value);
             if (Number.isFinite(parsed)) {
-              onChange(Math.min(max, Math.max(min, parsed)));
+              const siVal = fromDisplay ? fromDisplay(parsed) : parsed;
+              onChange(Math.min(max, Math.max(min, siVal)));
             }
           }}
           aria-label={label}
-          className="tabular-telemetry w-16 shrink-0 rounded border border-panel-border bg-obsidian px-1.5 py-0.5 text-right text-[11px] text-ink outline-none focus:border-cold"
+          className="tabular-telemetry w-18 shrink-0 rounded border border-panel-border bg-obsidian px-1.5 py-0.5 text-right text-[11px] text-ink outline-none focus:border-cold"
         />
       </div>
     </div>
@@ -108,13 +137,14 @@ function NozzleSelect({
       <div className="inline-flex rounded border border-panel-border bg-obsidian p-0.5 text-[11px]">
         {(
           [
-            { id: 'convergent', label: 'Convergent' },
-            { id: 'adapted', label: 'Adapted C-D' },
+            { id: 'convergent', label: 'Convergent', title: 'Convergent nozzle with choking check and underexpanded pressure thrust' },
+            { id: 'adapted', label: 'Adapted (P₉=Pₐ)', title: 'Design-adapted variable-area nozzle expanding fully to ambient pressure Pa' },
           ] as const
         ).map((opt) => (
           <button
             key={opt.id}
             type="button"
+            title={opt.title}
             onClick={() => onChange(opt.id)}
             className={`rounded px-2 py-0.5 transition-colors ${
               value === opt.id ? 'bg-panel-elevated text-ink' : 'text-ink-muted hover:text-ink'
@@ -152,9 +182,14 @@ export function ControlSidebar({
   const paFmt = fmtPressure(ambient.P, unitSystem, 2);
   const a0Fmt = fmtVelocity(a0Local, unitSystem, 1);
   const u0Fmt = fmtVelocity(liveU0, unitSystem, 1);
+  const deltaTFmt = fmtTempDelta(inputs.deltaTIsa, unitSystem, 0);
   const tt4Fmt = fmtTemp(inputs.Tt4, unitSystem, 0);
-  const tt6Fmt = fmtTemp(inputs.Tt6, unitSystem, 0);
+  const tt7Fmt = fmtTemp(inputs.Tt7, unitSystem, 0);
   const qrFmt = fmtHeatingValue(inputs.QR, unitSystem);
+  const rcFmt = fmtSpecificHeat(coldGas.R, unitSystem);
+  const cpCFmt = fmtSpecificHeat(inputs.cpC, unitSystem);
+  const cpTFmt = fmtSpecificHeat(inputs.cpT, unitSystem);
+  const cpABFmt = fmtSpecificHeat(inputs.cpAB, unitSystem);
 
   const poly = inputs.efficiencyModel === 'polytropic';
 
@@ -182,8 +217,8 @@ export function ControlSidebar({
         </div>
 
         <SliderControl
-          label="Altitude"
-          symbol="h"
+          label="Pressure Altitude (Geop.)"
+          symbol="H"
           value={inputs.altitude}
           min={0}
           max={20000}
@@ -191,6 +226,9 @@ export function ControlSidebar({
           displayValue={altFmt.value}
           unit={altFmt.unit}
           accent="#38BDF8"
+          toDisplay={(m) => altitudeToDisplay(m, unitSystem)}
+          fromDisplay={(v) => altitudeFromDisplay(v, unitSystem)}
+          inputDecimals={0}
           onChange={(altitude) => onChange({ altitude })}
         />
 
@@ -245,6 +283,9 @@ export function ControlSidebar({
               displayValue={u0Fmt.value}
               unit={`${u0Fmt.unit} (M₀ ${liveM0.toFixed(2)})`}
               accent="#38BDF8"
+              toDisplay={(ms) => velocityToDisplay(ms, unitSystem)}
+              fromDisplay={(v) => velocityFromDisplay(v, unitSystem)}
+              inputDecimals={1}
               onChange={(velocity0) => onChange({ velocity0 })}
             />
           )}
@@ -257,9 +298,12 @@ export function ControlSidebar({
           min={-30}
           max={30}
           step={1}
-          displayValue={`${inputs.deltaTIsa >= 0 ? '+' : ''}${inputs.deltaTIsa}`}
-          unit="K"
+          displayValue={deltaTFmt.value}
+          unit={deltaTFmt.unit}
           accent="#38BDF8"
+          toDisplay={(dK) => tempDeltaToDisplay(dK, unitSystem)}
+          fromDisplay={(v) => tempDeltaFromDisplay(v, unitSystem)}
+          inputDecimals={1}
           onChange={(deltaTIsa) => onChange({ deltaTIsa })}
         />
 
@@ -301,31 +345,45 @@ export function ControlSidebar({
           {showManualAmb && (
             <div className="mt-2.5 grid grid-cols-2 gap-2 rounded-md border border-panel-border bg-obsidian p-2.5">
               <label className="space-y-1">
-                <span className="block text-[10px] text-ink-muted">Tₐ Override [K]</span>
+                <span className="block text-[10px] text-ink-muted">
+                  Tₐ Override [{unitSystem === 'SI' ? 'K' : '°R'}]
+                </span>
                 <input
                   type="number"
-                  placeholder={ambient.T.toFixed(1)}
-                  value={inputs.ambientTemperatureOverride ?? ''}
+                  placeholder={taFmt.value}
+                  value={
+                    inputs.ambientTemperatureOverride !== null
+                      ? Number(tempToDisplay(inputs.ambientTemperatureOverride, unitSystem).toFixed(2))
+                      : ''
+                  }
                   onChange={(e) => {
                     const v = e.target.value.trim();
-                    onChange({ ambientTemperatureOverride: v === '' ? null : parseFloat(v) });
+                    onChange({
+                      ambientTemperatureOverride:
+                        v === '' ? null : tempFromDisplay(parseFloat(v), unitSystem),
+                    });
                   }}
                   className="tabular-telemetry w-full rounded border border-panel-border bg-panel px-2 py-1 text-xs text-ink outline-none focus:border-cold"
                 />
               </label>
               <label className="space-y-1">
-                <span className="block text-[10px] text-ink-muted">Pₐ Override [kPa]</span>
+                <span className="block text-[10px] text-ink-muted">
+                  Pₐ Override [{unitSystem === 'SI' ? 'kPa' : 'psia'}]
+                </span>
                 <input
                   type="number"
-                  placeholder={(ambient.P / 1000).toFixed(2)}
+                  placeholder={paFmt.value}
                   value={
                     inputs.ambientPressureOverride !== null
-                      ? Number((inputs.ambientPressureOverride / 1000).toFixed(3))
+                      ? Number(pressureToDisplay(inputs.ambientPressureOverride, unitSystem).toFixed(3))
                       : ''
                   }
                   onChange={(e) => {
                     const v = e.target.value.trim();
-                    onChange({ ambientPressureOverride: v === '' ? null : parseFloat(v) * 1000 });
+                    onChange({
+                      ambientPressureOverride:
+                        v === '' ? null : pressureFromDisplay(parseFloat(v), unitSystem),
+                    });
                   }}
                   className="tabular-telemetry w-full rounded border border-panel-border bg-panel px-2 py-1 text-xs text-ink outline-none focus:border-cold"
                 />
@@ -400,35 +458,44 @@ export function ControlSidebar({
           displayValue={tt4Fmt.value}
           unit={tt4Fmt.unit}
           accent="#F97316"
+          toDisplay={(k) => tempToDisplay(k, unitSystem)}
+          fromDisplay={(v) => tempFromDisplay(v, unitSystem)}
+          inputDecimals={0}
           onChange={(Tt4) => onChange({ Tt4 })}
         />
 
         {inputs.afterburner && (
           <SliderControl
             label="Afterburner Temp"
-            symbol="T₀₆"
-            value={inputs.Tt6}
+            symbol="T₀₇"
+            value={inputs.Tt7}
             min={1200}
             max={2500}
             step={10}
-            displayValue={tt6Fmt.value}
-            unit={tt6Fmt.unit}
+            displayValue={tt7Fmt.value}
+            unit={tt7Fmt.unit}
             accent="#EF4444"
-            onChange={(Tt6) => onChange({ Tt6 })}
+            toDisplay={(k) => tempToDisplay(k, unitSystem)}
+            fromDisplay={(v) => tempFromDisplay(v, unitSystem)}
+            inputDecimals={0}
+            onChange={(Tt7) => onChange({ Tt7 })}
           />
         )}
 
         <SliderControl
           label="Fuel Heating Value"
           symbol="Q_R"
-          value={inputs.QR / 1e6}
-          min={38}
-          max={50}
-          step={0.1}
+          value={inputs.QR}
+          min={38e6}
+          max={50e6}
+          step={0.1e6}
           displayValue={qrFmt.value}
           unit={qrFmt.unit}
           accent="#F97316"
-          onChange={(mj) => onChange({ QR: mj * 1e6 })}
+          toDisplay={(j) => heatingValueToDisplay(j, unitSystem)}
+          fromDisplay={(v) => heatingValueFromDisplay(v, unitSystem)}
+          inputDecimals={unitSystem === 'SI' ? 2 : 0}
+          onChange={(QR) => onChange({ QR })}
         />
 
         {realActive && (
@@ -551,7 +618,9 @@ export function ControlSidebar({
         {showGasProps && (
           <div className="mt-4 space-y-3.5">
             <div className="flex items-center justify-between text-[10px] text-ink-muted">
-              <span className="tabular-telemetry">R_c = {coldGas.R.toFixed(2)} J/(kg·K)</span>
+              <span className="tabular-telemetry">
+                R_c = {rcFmt.value} {rcFmt.unit}
+              </span>
               <button
                 type="button"
                 onClick={() =>
@@ -574,7 +643,21 @@ export function ControlSidebar({
               <div className="text-[10px] font-semibold uppercase tracking-wider text-cold">
                 {realActive ? 'Cold Section (Inlet / Fan / Comp)' : 'Working Fluid (Constant)'}
               </div>
-              <SliderControl label="Specific Heat" symbol={realActive ? 'cₚ,c' : 'cₚ'} value={inputs.cpC} min={500} max={2500} step={0.5} displayValue={inputs.cpC.toFixed(1)} unit="J/(kg·K)" accent="#38BDF8" onChange={(cpC) => onChange({ cpC })} />
+              <SliderControl
+                label="Specific Heat"
+                symbol={realActive ? 'cₚ,c' : 'cₚ'}
+                value={inputs.cpC}
+                min={500}
+                max={2500}
+                step={0.5}
+                displayValue={cpCFmt.value}
+                unit={cpCFmt.unit}
+                accent="#38BDF8"
+                toDisplay={(v) => specificHeatToDisplay(v, unitSystem)}
+                fromDisplay={(v) => specificHeatFromDisplay(v, unitSystem)}
+                inputDecimals={unitSystem === 'SI' ? 1 : 4}
+                onChange={(cpC) => onChange({ cpC })}
+              />
               <SliderControl label="Heat Ratio" symbol={realActive ? 'γc' : 'γ'} value={inputs.gammaC} min={1.1} max={1.67} step={0.005} displayValue={inputs.gammaC.toFixed(3)} accent="#38BDF8" onChange={(gammaC) => onChange({ gammaC })} />
             </div>
 
@@ -583,7 +666,21 @@ export function ControlSidebar({
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-combustion">
                   Hot Section (Combustor / Turbine / Nozzle)
                 </div>
-                <SliderControl label="Specific Heat" symbol="cₚ,t" value={inputs.cpT} min={500} max={2500} step={0.5} displayValue={inputs.cpT.toFixed(1)} unit="J/(kg·K)" accent="#F97316" onChange={(cpT) => onChange({ cpT })} />
+                <SliderControl
+                  label="Specific Heat"
+                  symbol="cₚ,t"
+                  value={inputs.cpT}
+                  min={500}
+                  max={2500}
+                  step={0.5}
+                  displayValue={cpTFmt.value}
+                  unit={cpTFmt.unit}
+                  accent="#F97316"
+                  toDisplay={(v) => specificHeatToDisplay(v, unitSystem)}
+                  fromDisplay={(v) => specificHeatFromDisplay(v, unitSystem)}
+                  inputDecimals={unitSystem === 'SI' ? 1 : 4}
+                  onChange={(cpT) => onChange({ cpT })}
+                />
                 <SliderControl label="Heat Ratio" symbol="γt" value={inputs.gammaT} min={1.1} max={1.67} step={0.005} displayValue={inputs.gammaT.toFixed(3)} accent="#F97316" onChange={(gammaT) => onChange({ gammaT })} />
               </div>
             )}
@@ -593,7 +690,21 @@ export function ControlSidebar({
                 <div className="text-[10px] font-semibold uppercase tracking-wider text-afterburner">
                   Afterburner Section (Reheat / Exhaust)
                 </div>
-                <SliderControl label="Specific Heat" symbol="cₚ,ab" value={inputs.cpAB} min={500} max={2500} step={0.5} displayValue={inputs.cpAB.toFixed(1)} unit="J/(kg·K)" accent="#EF4444" onChange={(cpAB) => onChange({ cpAB })} />
+                <SliderControl
+                  label="Specific Heat"
+                  symbol="cₚ,ab"
+                  value={inputs.cpAB}
+                  min={500}
+                  max={2500}
+                  step={0.5}
+                  displayValue={cpABFmt.value}
+                  unit={cpABFmt.unit}
+                  accent="#EF4444"
+                  toDisplay={(v) => specificHeatToDisplay(v, unitSystem)}
+                  fromDisplay={(v) => specificHeatFromDisplay(v, unitSystem)}
+                  inputDecimals={unitSystem === 'SI' ? 1 : 4}
+                  onChange={(cpAB) => onChange({ cpAB })}
+                />
                 <SliderControl label="Heat Ratio" symbol="γab" value={inputs.gammaAB} min={1.1} max={1.67} step={0.005} displayValue={inputs.gammaAB.toFixed(3)} accent="#EF4444" onChange={(gammaAB) => onChange({ gammaAB })} />
               </div>
             )}

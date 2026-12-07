@@ -14,7 +14,7 @@ export interface SweepPoint {
   x: number;
   valid: boolean;
   specificThrust: number;
-  specificThrustTotal: number;
+  specificThrustCore: number;
   tsfc: number;
   etaTh: number;
   etaP: number;
@@ -29,6 +29,10 @@ export interface SweepResult {
   optMaxThrust: SweepPoint | null;
   optMinTsfc: SweepPoint | null;
   optMaxEtaO: SweepPoint | null;
+  /** True when the sampled extremum sits on a sweep range or feasibility boundary. */
+  optMaxThrustAtBound: boolean;
+  optMinTsfcAtBound: boolean;
+  optMaxEtaOAtBound: boolean;
 }
 
 export const SWEEP_DEFAULTS: Record<
@@ -58,10 +62,6 @@ export function runParametricSweep(
     if (config.parameter === 'mach0') {
       patch.flightSpeedMode = 'mach';
     }
-    // Keep piF <= piC when sweeping piC in turbofan mode
-    if (config.parameter === 'piC' && patch.piF !== undefined && patch.piF > x) {
-      patch.piF = x;
-    }
     const res = solveCycle(patch);
     const p = res.performance;
     if (res.valid && p && p.specificThrust > 0 && Number.isFinite(p.tsfc)) {
@@ -69,7 +69,7 @@ export function runParametricSweep(
         x,
         valid: true,
         specificThrust: p.specificThrust,
-        specificThrustTotal: p.specificThrustTotal,
+        specificThrustCore: p.specificThrustCore,
         tsfc: p.tsfc,
         etaTh: p.etaTh,
         etaP: p.etaP,
@@ -81,7 +81,7 @@ export function runParametricSweep(
         x,
         valid: false,
         specificThrust: Number.NaN,
-        specificThrustTotal: Number.NaN,
+        specificThrustCore: Number.NaN,
         tsfc: Number.NaN,
         etaTh: Number.NaN,
         etaP: Number.NaN,
@@ -102,6 +102,18 @@ export function runParametricSweep(
     if (Number.isFinite(pt.etaO) && (!optMaxEtaO || pt.etaO > optMaxEtaO.etaO)) optMaxEtaO = pt;
   }
 
+  const isAtBound = (opt: SweepPoint | null): boolean => {
+    if (!opt || validPoints.length === 0) return false;
+    const validIdx = validPoints.indexOf(opt);
+    const gridIdx = points.indexOf(opt);
+    return (
+      validIdx === 0 ||
+      validIdx === validPoints.length - 1 ||
+      gridIdx === 0 ||
+      gridIdx === points.length - 1
+    );
+  };
+
   return {
     parameter: config.parameter,
     points,
@@ -109,5 +121,8 @@ export function runParametricSweep(
     optMaxThrust,
     optMinTsfc,
     optMaxEtaO,
+    optMaxThrustAtBound: isAtBound(optMaxThrust),
+    optMinTsfcAtBound: isAtBound(optMinTsfc),
+    optMaxEtaOAtBound: isAtBound(optMaxEtaO),
   };
 }

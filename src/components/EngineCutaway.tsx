@@ -1,12 +1,13 @@
 import { useMemo } from 'react';
 import { Flame } from 'lucide-react';
-import type { CycleResult, Station, StationId } from '../engine';
+import { ENGINE_PRESETS, type CycleResult, type Station, type StationId } from '../engine';
 import { fmtPressure, fmtTemp, type UnitSystem } from '../utils/units';
 
 interface EngineCutawayProps {
   result: CycleResult;
   selectedStation: StationId;
   unitSystem: UnitSystem;
+  activePresetId?: string | null;
   onSelectStation: (id: StationId) => void;
 }
 
@@ -29,12 +30,20 @@ export function EngineCutaway({
   result,
   selectedStation,
   unitSystem,
+  activePresetId = null,
   onSelectStation,
 }: EngineCutawayProps) {
   const isTurbofan = result.engineType === 'turbofan';
   const isAB = result.afterburner;
-  const coreChoked = Boolean(result.nozzles.core?.choked && result.nozzles.core.type === 'convergent');
-  const fanChoked = Boolean(result.nozzles.fan?.choked && result.nozzles.fan.type === 'convergent');
+  const coreNozzle = result.nozzles.core;
+  const fanNozzle = result.nozzles.fan;
+  const coreChoked = Boolean(coreNozzle?.choked && coreNozzle.type === 'convergent');
+  const fanChoked = Boolean(fanNozzle?.choked && fanNozzle.type === 'convergent');
+  const coreUnderexpanded = Boolean(coreNozzle && coreNozzle.exitP > result.ambient.P * (1 + 1e-6));
+  const coreSupersonicAdapted = Boolean(
+    coreNozzle && coreNozzle.type === 'adapted' && coreNozzle.exitMach > 1.01,
+  );
+  const activePreset = activePresetId ? ENGINE_PRESETS.find((p) => p.id === activePresetId) ?? null : null;
 
   // Dynamic x-coordinates for stations along the 760×260 engineering viewBox
   const anchors = useMemo<StationAnchor[]>(() => {
@@ -46,7 +55,7 @@ export function EngineCutaway({
       { id: '5', x: 492, y: 130, labelY: 36 },
     ];
     if (isAB) {
-      base.push({ id: '6', x: 582, y: 130, labelY: 36 });
+      base.push({ id: '7', x: 582, y: 130, labelY: 36 });
       base.push({ id: '9', x: 668, y: 130, labelY: 36 });
     } else {
       base.push({ id: '9', x: 598, y: 130, labelY: 36 });
@@ -83,6 +92,11 @@ export function EngineCutaway({
             <span className="inline-flex items-center gap-1 rounded border border-afterburner/40 bg-afterburner/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-afterburner">
               <Flame className="h-3 w-3" />
               Core Choked
+            </span>
+          )}
+          {coreSupersonicAdapted && coreNozzle?.areaRatio !== null && coreNozzle?.areaRatio !== undefined && (
+            <span className="rounded border border-nominal/40 bg-nominal/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase text-nominal">
+              Adapted C-D · A₉/A* {coreNozzle.areaRatio.toFixed(2)}
             </span>
           )}
           {fanChoked && (
@@ -298,12 +312,16 @@ export function EngineCutaway({
             </g>
           )}
 
-          {/* ── CORE EXHAUST NOZZLE (5/6 -> 9) ───────────────────────── */}
+          {/* ── CORE EXHAUST NOZZLE (5/7 -> 9) ───────────────────────── */}
           <path
             d={
-              isAB
-                ? 'M 598 92 L 668 106 L 668 154 L 598 168 Z'
-                : 'M 494 88 L 598 104 L 598 156 L 494 172 Z'
+              coreSupersonicAdapted
+                ? isAB
+                  ? 'M 598 92 L 634 111 L 668 100 L 668 160 L 634 149 L 598 168 Z'
+                  : 'M 494 88 L 548 110 L 598 98 L 598 162 L 548 150 L 494 172 Z'
+                : isAB
+                  ? 'M 598 92 L 668 106 L 668 154 L 598 168 Z'
+                  : 'M 494 88 L 598 104 L 598 156 L 494 172 Z'
             }
             fill="#111827"
             fillOpacity="0.85"
@@ -312,13 +330,14 @@ export function EngineCutaway({
             strokeWidth="1.35"
           />
 
-          {/* Exhaust plume & shock diamonds when choked/supersonic */}
+          {/* Exhaust plume & conceptual shock-cell indicators ONLY when underexpanded (P9 > Pa) */}
           <path
-            d={`M ${nozzleExitX} 106 L ${nozzleExitX + 82} 118 L ${nozzleExitX + 82} 142 L ${nozzleExitX} 154 Z`}
+            d={`M ${nozzleExitX} ${coreSupersonicAdapted ? 100 : 106} L ${nozzleExitX + 82} 118 L ${nozzleExitX + 82} 142 L ${nozzleExitX} ${coreSupersonicAdapted ? 160 : 154} Z`}
             fill="url(#plumeGrad)"
           />
-          {(coreChoked || (result.stationMap['9']?.mach ?? 0) >= 1) && (
+          {coreUnderexpanded && (
             <g opacity="0.7" filter="url(#thermalGlow)">
+              <title>Conceptual underexpanded jet shock cells (P9 &gt; Pa)</title>
               {[16, 40, 62].map((dx) => (
                 <polygon
                   key={dx}
@@ -437,28 +456,35 @@ export function EngineCutaway({
       </div>
 
       {/* Bottom Telemetry Bar for Selected Station */}
-      <div className="tabular-telemetry flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-        {selectedData ? (
-          <>
-            <span>
-              <strong className="text-ink">ST {selectedData.id}</strong> · {selectedData.component}
-            </span>
-            <div className="flex flex-wrap items-center gap-3">
+      <div className="space-y-1">
+        <div className="tabular-telemetry flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
+          {selectedData ? (
+            <>
               <span>
-                T₀: <strong className="text-ink">{fmtTemp(selectedData.T0, unitSystem, 1).value}</strong>{' '}
-                {unitSystem === 'SI' ? 'K' : '°R'}
+                <strong className="text-ink">ST {selectedData.id}</strong> · {selectedData.component}
               </span>
-              <span>
-                P₀: <strong className="text-ink">{fmtPressure(selectedData.P0, unitSystem, 2).value}</strong>{' '}
-                {unitSystem === 'SI' ? 'kPa' : 'psia'}
-              </span>
-              <span>
-                M: <strong className="text-ink">{selectedData.mach.toFixed(3)}</strong>
-              </span>
-            </div>
-          </>
-        ) : (
-          <span>Select a station on the cutaway to view telemetry.</span>
+              <div className="flex flex-wrap items-center gap-3">
+                <span>
+                  T₀: <strong className="text-ink">{fmtTemp(selectedData.T0, unitSystem, 1).value}</strong>{' '}
+                  {unitSystem === 'SI' ? 'K' : '°R'}
+                </span>
+                <span>
+                  P₀: <strong className="text-ink">{fmtPressure(selectedData.P0, unitSystem, 2).value}</strong>{' '}
+                  {unitSystem === 'SI' ? 'kPa' : 'psia'}
+                </span>
+                <span>
+                  M: <strong className="text-ink">{selectedData.mach.toFixed(3)}</strong>
+                </span>
+              </div>
+            </>
+          ) : (
+            <span>Select a station on the cutaway to view telemetry.</span>
+          )}
+        </div>
+        {activePreset && (
+          <p className="text-[10px] text-ink-muted">
+            <strong className="text-ink/80">Teaching Preset ({activePreset.name}):</strong> {activePreset.description}
+          </p>
         )}
       </div>
     </div>

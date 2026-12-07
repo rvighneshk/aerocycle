@@ -40,7 +40,7 @@ export default function App() {
     };
   }, [inputs, displayMode]);
 
-  // Fall back gracefully if a station (e.g. 6, 13, 19) is removed by toggling config
+  // Fall back gracefully if a station (e.g. 7, 13, 19) is removed by toggling config
   const effectiveStation: StationId = primary.stationMap[selectedStation]
     ? selectedStation
     : primary.stations[0]?.id ?? '0';
@@ -214,6 +214,7 @@ export default function App() {
                   result={primary}
                   selectedStation={effectiveStation}
                   unitSystem={unitSystem}
+                  activePresetId={activePresetId}
                   onSelectStation={setSelectedStation}
                 />
                 <BraytonChart

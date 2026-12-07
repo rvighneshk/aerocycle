@@ -41,8 +41,11 @@ export function Header({
             <span className="text-base font-bold tracking-tight text-ink">
               Aero<span className="text-cold">Cycle</span>
             </span>
-            <span className="rounded border border-panel-border bg-obsidian px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-ink-muted">
-              ARP 755
+            <span
+              title="Simplified 1D subset of SAE AS755 station nomenclature"
+              className="rounded border border-panel-border bg-obsidian px-1.5 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider text-ink-muted"
+            >
+              AS755 Stations
             </span>
           </div>
           <p className="hidden text-[11px] text-ink-muted sm:block">

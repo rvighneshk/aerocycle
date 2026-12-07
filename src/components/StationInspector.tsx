@@ -1,7 +1,14 @@
 import { useState } from 'react';
 import { BookOpen, Sigma, Table2 } from 'lucide-react';
 import type { CycleResult, Station, StationId, ThermoTag } from '../engine';
-import { fmtPressure, fmtTemp, fmtVelocity, type UnitSystem } from '../utils/units';
+import {
+  fmtEntropy,
+  fmtPressure,
+  fmtSpecificHeat,
+  fmtTemp,
+  fmtVelocity,
+  type UnitSystem,
+} from '../utils/units';
 import { MathFormula } from './MathFormula';
 
 interface StationInspectorProps {
@@ -18,7 +25,7 @@ const STATION_PILL_ACCENT: Record<StationId, string> = {
   '3': 'border-compression/50 bg-compression/15 text-compression',
   '4': 'border-combustion/50 bg-combustion/15 text-combustion',
   '5': 'border-combustion/50 bg-combustion/15 text-combustion',
-  '6': 'border-afterburner/50 bg-afterburner/15 text-afterburner',
+  '7': 'border-afterburner/50 bg-afterburner/15 text-afterburner',
   '9': 'border-afterburner/50 bg-afterburner/15 text-afterburner',
   '19': 'border-cold/50 bg-cold/15 text-cold',
 };
@@ -28,6 +35,7 @@ function tagStyle(tag: ThermoTag): string {
     case 'CHOKED FLOW':
     case 'UNDEREXPANDED':
       return 'border-afterburner/40 bg-afterburner/15 text-afterburner';
+    case 'SONIC EXIT':
     case 'HEAT ADDITION':
     case 'NON-ISOBARIC':
     case 'NON-ISENTROPIC':
@@ -65,6 +73,9 @@ export function StationInspector({
 }: StationInspectorProps) {
   const [view, setView] = useState<'inspector' | 'table'>('inspector');
   const active: Station | null = result.stationMap[selectedStation] ?? result.stations[0] ?? null;
+  const activeNozzle =
+    active?.id === '9' ? result.nozzles.core : active?.id === '19' ? result.nozzles.fan : null;
+  const isInternalStation = active !== null && active.id !== '0' && active.id !== '9' && active.id !== '19';
 
   return (
     <section className="rounded-lg border border-panel-border bg-panel">
@@ -195,16 +206,33 @@ export function StationInspector({
                 />
                 <StateCell
                   label="Entropy Δs"
-                  value={`${active.deltaS >= 0 ? '+' : ''}${active.deltaS.toFixed(1)}`}
-                  unit="J/kg·K"
+                  value={fmtEntropy(active.deltaS, unitSystem, true).value}
+                  unit={unitSystem === 'SI' ? 'J/kg·K' : 'Btu/lbm·°R'}
                 />
+                {activeNozzle?.areaRatio !== null && activeNozzle?.areaRatio !== undefined && (
+                  <StateCell
+                    label={`Area Ratio A${active.id}/A*`}
+                    value={activeNozzle.areaRatio.toFixed(3)}
+                    unit="—"
+                  />
+                )}
               </div>
 
               <div className="tabular-telemetry flex flex-wrap items-center gap-4 text-[11px] text-ink-muted">
                 <span>γ = {active.gas.gamma.toFixed(3)}</span>
-                <span>c_p = {active.gas.cp.toFixed(1)} J/(kg·K)</span>
-                <span>R = {active.gas.R.toFixed(2)} J/(kg·K)</span>
+                <span>
+                  c_p = {fmtSpecificHeat(active.gas.cp, unitSystem).value} {fmtSpecificHeat(active.gas.cp, unitSystem).unit}
+                </span>
+                <span>
+                  R = {fmtSpecificHeat(active.gas.R, unitSystem).value} {fmtSpecificHeat(active.gas.R, unitSystem).unit}
+                </span>
               </div>
+
+              {isInternalStation && (
+                <p className="text-[10px] text-ink-muted">
+                  Note: Static T, P, and velocity at internal stations (2–7) use nominal assumed duct Mach numbers and do not affect stagnation cycle performance.
+                </p>
+              )}
             </div>
 
             {/* Right column: Symbolic & Live Substituted LaTeX Derivations */}
@@ -260,7 +288,9 @@ export function StationInspector({
                 <th className="px-3 py-2.5 text-right">P ({unitSystem === 'SI' ? 'kPa' : 'psia'})</th>
                 <th className="px-3 py-2.5 text-right">Mach</th>
                 <th className="px-3 py-2.5 text-right">V ({unitSystem === 'SI' ? 'm/s' : 'ft/s'})</th>
-                <th className="px-4 py-2.5 text-right">Δs [J/(kg·K)]</th>
+                <th className="px-4 py-2.5 text-right">
+                  Δs [{unitSystem === 'SI' ? 'J/(kg·K)' : 'Btu/(lbm·°R)'}]
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-panel-border">
@@ -290,13 +320,16 @@ export function StationInspector({
                     <td className="px-3 py-2 text-right">{s.mach.toFixed(3)}</td>
                     <td className="px-3 py-2 text-right">{fmtVelocity(s.velocity, unitSystem, 1).value}</td>
                     <td className={`px-4 py-2 text-right ${s.deltaS > 1e-3 ? 'text-combustion' : 'text-nominal'}`}>
-                      {s.deltaS >= 0 ? `+${s.deltaS.toFixed(1)}` : s.deltaS.toFixed(1)}
+                      {fmtEntropy(s.deltaS, unitSystem, true).value}
                     </td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
+          <p className="border-t border-panel-border px-4 py-2 text-[11px] text-ink-muted">
+            Note: Static T, P, and V at internal stations (2, 13, 3, 4, 5, 7) are evaluated at nominal assumed duct Mach numbers and do not affect stagnation cycle performance.
+          </p>
         </div>
       )}
     </section>

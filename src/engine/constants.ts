@@ -10,13 +10,16 @@ export const IDEAL_GAMMA = 1.4;
 export const IDEAL_CP = 1004.5;
 export const IDEAL_GAS: GasProperties = makeGas(IDEAL_GAMMA, IDEAL_CP);
 
-/** Conversion: 1 kg/(N·s) → lbm/(lbf·h). */
-export const TSFC_SI_TO_IMPERIAL = (3600 * 2.204_622_621_8) / 0.224_808_943_1;
-/** Conversion: 1 N/(kg/s) → lbf/(lbm/s). */
-export const SPECIFIC_THRUST_SI_TO_IMPERIAL = 0.224_808_943_1 / 2.204_622_621_8;
+/** Exact conversion: 1 kg/(N·s) → lbm/(lbf·h) = 3600 · g0. */
+export const TSFC_SI_TO_IMPERIAL = 3600 * 9.806_65;
+/** Exact conversion: 1 N/(kg/s) → lbf/(lbm/s) = 1 / g0. */
+export const SPECIFIC_THRUST_SI_TO_IMPERIAL = 1 / 9.806_65;
 
-/** Typical hydrocarbon jet fuel lower heating value [J/kg]. */
+/** Typical hydrocarbon jet fuel lower heating value [J/kg] (measured at 298.15 K). */
 export const JET_A_HEATING_VALUE = 43.0e6;
+
+/** Standard enthalpy-of-reaction reference temperature for LHV [K] (25 °C). */
+export const T_REF_STANDARD = 298.15;
 
 /**
  * Nominal axial Mach numbers used to back out *static* properties at internal
@@ -28,7 +31,7 @@ export const DEFAULT_STATION_MACH: Record<Exclude<StationId, '0' | '9' | '19'>, 
   '3': 0.3,
   '4': 0.15,
   '5': 0.4,
-  '6': 0.25,
+  '7': 0.25,
 };
 
 export const DEFAULT_INPUTS: EngineInputs = {
@@ -48,8 +51,9 @@ export const DEFAULT_INPUTS: EngineInputs = {
   piF: 1.6,
   bypassRatio: 5,
   Tt4: 1500,
-  Tt6: 2000,
+  Tt7: 2000,
   QR: JET_A_HEATING_VALUE,
+  enthalpyDatum: '298.15K',
 
   efficiencyModel: 'isentropic',
   etaD: 0.97,
@@ -113,7 +117,7 @@ export const ENGINE_PRESETS: EnginePreset[] = [
       mach0: 2.0,
       piC: 15.5,
       Tt4: 1450,
-      Tt6: 1700,
+      Tt7: 1700,
       etaD: 0.95,
       coreNozzle: 'adapted',
     },
@@ -150,7 +154,7 @@ export const ENGINE_PRESETS: EnginePreset[] = [
       piF: 3.0,
       bypassRatio: 0.7,
       Tt4: 1670,
-      Tt6: 2000,
+      Tt7: 2000,
       coreNozzle: 'adapted',
       fanNozzle: 'convergent',
     },

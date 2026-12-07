@@ -44,6 +44,9 @@ export function isaPressure(h: number): number {
  * (and hence density / speed of sound) but leaves the pressure–altitude law intact.
  */
 export function isaAtmosphere(h: number, deltaT = 0): AmbientState {
+  if (!Number.isFinite(deltaT)) {
+    throw new RangeError(`ISA temperature deviation ΔT must be finite; got ${deltaT}.`);
+  }
   const T = isaTemperature(h) + deltaT;
   const P = isaPressure(h);
   if (T <= 0) throw new RangeError(`Non-physical ambient temperature ${T} K (ΔT = ${deltaT} K).`);
@@ -62,6 +65,8 @@ export function isaAtmosphere(h: number, deltaT = 0): AmbientState {
 /**
  * Ambient state with optional manual overrides of Ta and/or Pa
  * (for test-cell / non-standard-day studies).
+ * Overrides are evaluated prior to checking T > 0 so a valid TaOverride
+ * succeeds regardless of deltaT.
  */
 export function ambientState(
   h: number,
@@ -69,18 +74,26 @@ export function ambientState(
   TaOverride: number | null = null,
   PaOverride: number | null = null,
 ): AmbientState {
-  const base = isaAtmosphere(h, deltaT);
-  if (TaOverride == null && PaOverride == null) return base;
-  const T = TaOverride ?? base.T;
-  const P = PaOverride ?? base.P;
-  if (!(T > 0) || !(P > 0)) throw new RangeError('Ambient overrides must be positive.');
+  const Tstd = isaTemperature(h);
+  const Pstd = isaPressure(h);
+  const overridden = TaOverride !== null || PaOverride !== null;
+  if (TaOverride === null && !Number.isFinite(deltaT)) {
+    throw new RangeError(`ISA temperature deviation ΔT must be finite; got ${deltaT}.`);
+  }
+  const T = TaOverride ?? Tstd + deltaT;
+  const P = PaOverride ?? Pstd;
+  if (!Number.isFinite(T) || !(T > 0) || !Number.isFinite(P) || !(P > 0)) {
+    throw new RangeError(`Ambient temperature (${T} K) and pressure (${P} Pa) must be finite and positive.`);
+  }
   return {
-    ...base,
+    altitude: h,
     T,
     P,
     rho: P / (ISA.R * T),
     a: Math.sqrt(ISA.gamma * ISA.R * T),
-    overridden: true,
+    deltaT: TaOverride !== null ? 0 : deltaT,
+    layer: h <= ISA.tropopause ? 'troposphere' : 'stratosphere',
+    overridden,
   };
 }
 
