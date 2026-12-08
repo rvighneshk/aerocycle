@@ -1,6 +1,5 @@
 node_modules
 dist
-audit
 dist-ssr
 coverage
 *.local
