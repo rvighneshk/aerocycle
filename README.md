@@ -193,7 +193,7 @@ aerocycle/
 - **Farokhi, S.** *Aircraft Propulsion* (Wiley). Ground-frame propulsive and thermal efficiency balance including fuel kinetic energy $`\tfrac{1}{2}\dot{m}_f u_0^2`$.
 - **Ames Research Staff.** *Equations, Tables, and Charts for Compressible Flow*, NACA Report 1135 (1953). Isentropic Area-Mach relations.
 - **SAE AS755.** Station numbering reference (`0, 2, 13, 3, 4, 5, 7, 9, 19`).
-- **ICAO Doc 7488/3 / ISO 2533:1975.** Standard Atmosphere constants and barometric relations ($`0\text{--}20\text{ km}`$).
+- **ICAO Doc 7488/3 / ISO 2533:1975.** Standard Atmosphere constants and barometric relations ($`0\text{-}20\text{ km}`$).
 
 ---
 
