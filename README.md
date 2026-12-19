@@ -63,7 +63,7 @@ Try it directly at **[AeroCycle Live App](https://rvighneshk.github.io/aerocycle
 - **Trade studies:** 1D design-point sweeps over $`\pi_c`$, $`M_0`$, $`T_{04}`$, or $`B`$, with one-click apply to the live engine.
 - **Presets, units, and export:** Approximate teaching presets (*Concorde Olympus 593*, *CFM56*, *F100*), SI / Imperial switching, and Markdown report export.
 
-For the full equations, assumptions, and boundaries of validity, see [`docs/ENGINEERING_MODEL.md`](./docs/ENGINEERING_MODEL.md) and [`docs/LIMITATIONS.md`](./docs/LIMITATIONS.md).
+For the full equations, assumptions, and boundaries of validity, see [docs/ENGINEERING_MODEL.md](./docs/ENGINEERING_MODEL.md) and [docs/LIMITATIONS.md](./docs/LIMITATIONS.md).
 
 ---
 
@@ -138,7 +138,7 @@ Cases 1–3 match Mattingly Ch. 5 closed-form ideal equations. Cases 4–7 are c
 | **6. Real High-Bypass Turbofan** *(Synthetic check)* | ISA $`11\text{ km}`$, $`M_0 = 0.85`$, $`\pi_c = 25`$, $`\pi_f = 1.65`$, $`B = 5`$, $`T_{04} = 1450\text{ K}`$ | $`F/\dot{m}_0`$ [N·s/kg] / TSFC [mg/(N·s)] | 191.65 / 19.99 | 191.65 / 19.99 | $`<10^{-6}`$ |
 | **7. Real Wet Turbofan** *(Synthetic check, adapted core)* | ISA $`11\text{ km}`$, $`M_0 = 0.9`$, $`\pi_c = 24`$, $`\pi_f = 3.0`$, $`B = 0.7`$, $`T_{07} = 2000\text{ K}`$ | $`F/\dot{m}_0`$ [N·s/kg] / $`A_9/A^*`$ | 822.88 / 2.123 | 822.88 / 2.123 | $`<10^{-6}`$ |
 
-For the full test breakdown, NACA 1135 Area-Mach checks, and how different textbook conventions ($`298.15\text{ K}`$ vs. $`0\text{ K}`$ enthalpy datum and fuel mass flow) shift Case 4 by 4–6%, see [`docs/VALIDATION.md`](./docs/VALIDATION.md).
+For the full test breakdown, NACA 1135 Area-Mach checks, and how different textbook conventions ($`298.15\text{ K}`$ vs. $`0\text{ K}`$ enthalpy datum and fuel mass flow) shift Case 4 by 4–6%, see [docs/VALIDATION.md](./docs/VALIDATION.md).
 
 ---
 
