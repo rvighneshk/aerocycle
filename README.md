@@ -5,19 +5,6 @@
 </p>
 
 <p align="center">
-  <a href="https://rvighneshk.github.io/aerocycle/"><strong>Live App (GitHub Pages)</strong></a>
-  &nbsp;·&nbsp;
-  <a href="./docs/ENGINEERING_MODEL.md">Equations</a>
-  &nbsp;·&nbsp;
-  <a href="./docs/VALIDATION.md">Verification</a>
-  &nbsp;·&nbsp;
-  <a href="./docs/LIMITATIONS.md">Limitations</a>
-</p>
-
-<p align="center">
-  <a href="https://github.com/rvighneshk/aerocycle/actions/workflows/pages.yml">
-    <img src="https://github.com/rvighneshk/aerocycle/actions/workflows/pages.yml/badge.svg" alt="Test & Deploy to GitHub Pages" />
-  </a>
   <img src="https://img.shields.io/badge/Vitest-101%20passing-10B981?style=flat-square&logo=vitest&logoColor=white" alt="Vitest 101 passing" />
   <img src="https://img.shields.io/badge/TypeScript-5.8-3178C6?style=flat-square&logo=typescript&logoColor=white" alt="TypeScript" />
   <img src="https://img.shields.io/badge/React-18-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React 18" />
@@ -32,7 +19,7 @@
 
 Change flight Mach or velocity, altitude, compressor pressure ratio, turbine inlet temperature, component efficiencies, or gas properties, and watch the engine cutaway, Brayton $`T\text{-}s`$ diagram, nozzle state, and substituted KaTeX equations update live. Start with an **Ideal** air-standard cycle or switch to **Real** and **Compare** modes to see how component losses, separate cold/hot gas properties, choked nozzles, and afterburners affect thrust, TSFC, and efficiency.
 
-Built by [Vighnesh](https://github.com/rvighneshk). Try it directly at **[rvighneshk.github.io/aerocycle](https://rvighneshk.github.io/aerocycle/)**.
+Try it directly at **[AeroCycle Live App](https://rvighneshk.github.io/aerocycle/)**.
 
 ---
 
