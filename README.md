@@ -195,8 +195,6 @@ aerocycle/
 - **SAE AS755.** Station numbering reference (`0, 2, 13, 3, 4, 5, 7, 9, 19`).
 - **ICAO Doc 7488/3 / ISO 2533:1975.** Standard Atmosphere constants and barometric relations ($`0\text{--}20\text{ km}`$).
 
-Built with React, TypeScript, Vite, Tailwind CSS, KaTeX, Lucide Icons, Vitest, and Docker.
-
 ---
 
 ## Contributing &amp; License
