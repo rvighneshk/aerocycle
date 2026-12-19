@@ -86,7 +86,8 @@ export function fmtTemp(kelvin: number, unit: UnitSystem, decimals = 1): { value
 
 export function fmtTempDelta(deltaK: number, unit: UnitSystem, decimals = 0): { value: string; unit: string } {
   if (!Number.isFinite(deltaK)) return { value: '—', unit: unit === 'SI' ? 'K' : '°R' };
-  const val = tempDeltaToDisplay(deltaK, unit);
+  const raw = tempDeltaToDisplay(deltaK, unit);
+  const val = Math.abs(Number(raw.toFixed(decimals))) === 0 ? 0 : raw;
   const sign = val >= 0 ? '+' : '';
   return { value: `${sign}${val.toFixed(decimals)}`, unit: unit === 'SI' ? 'K' : '°R' };
 }
@@ -170,13 +171,13 @@ export function buildCycleReportMarkdown(result: CycleResult, unit: UnitSystem):
   const u0 = fmtVelocity(result.stationMap['0']?.velocity ?? inputs.velocity0, unit, 1);
 
   const lines: string[] = [
-    `# AeroCycle Engineering Report`,
+    `# AeroCycle Cycle Report`,
     ``,
-    `- **Configuration:** ${inputs.engineType === 'turbofan' ? 'Separate-Exhaust Turbofan' : 'Turbojet'} (${inputs.afterburner ? 'Afterburner ON' : 'Dry'})`,
-    `- **Analysis Mode:** ${inputs.mode.toUpperCase()} (1D on-design parametric cycle${inputs.mode === 'real' ? `, LHV datum ${inputs.enthalpyDatum}` : ''})`,
+    `- **Engine:** ${inputs.engineType === 'turbofan' ? 'Separate-Exhaust Turbofan' : 'Turbojet'} (${inputs.afterburner ? 'Afterburner ON' : 'Dry'})`,
+    `- **Mode:** ${inputs.mode === 'ideal' ? 'Ideal' : 'Real'} (design-point cycle${inputs.mode === 'real' ? `, ${inputs.enthalpyDatum} LHV datum` : ''})`,
     `- **Unit System:** ${unit}`,
-    `- **Flight Condition:** Geopotential Pressure Altitude ${alt.value} ${alt.unit}, $\`M_0 = ${m0.toFixed(3)}\`$, $\`u_0 = ${u0.value}\\text{ ${u0.unit}}\`$, $\`T_a = ${ta.value}\\text{ ${ta.unit}}\`$, $\`P_a = ${pa.value}\\text{ ${pa.unit}}\`$`,
-    `- **Gas Properties (zone-constant):** Cold ($\`c_p = ${cpCold.value}\\text{ ${cpCold.unit}}\`$, $\`\\gamma = ${result.gas.cold.gamma.toFixed(3)}\`$)${inputs.mode === 'real' ? `, Hot ($\`c_p = ${cpHot.value}\\text{ ${cpHot.unit}}\`$, $\`\\gamma = ${result.gas.hot.gamma.toFixed(3)}\`$)` : ''}${inputs.mode === 'real' && inputs.afterburner ? `, Afterburner ($\`c_p = ${cpAb.value}\\text{ ${cpAb.unit}}\`$, $\`\\gamma = ${result.gas.afterburner.gamma.toFixed(3)}\`$)` : ''}`,
+    `- **Flight Condition:** Altitude ${alt.value} ${alt.unit} (geopotential), $\`M_0 = ${m0.toFixed(3)}\`$, $\`u_0 = ${u0.value}\\text{ ${u0.unit}}\`$, $\`T_a = ${ta.value}\\text{ ${ta.unit}}\`$, $\`P_a = ${pa.value}\\text{ ${pa.unit}}\`$`,
+    `- **Gas Properties:** Cold ($\`c_p = ${cpCold.value}\\text{ ${cpCold.unit}}\`$, $\`\\gamma = ${result.gas.cold.gamma.toFixed(3)}\`$)${inputs.mode === 'real' ? `, Hot ($\`c_p = ${cpHot.value}\\text{ ${cpHot.unit}}\`$, $\`\\gamma = ${result.gas.hot.gamma.toFixed(3)}\`$)` : ''}${inputs.mode === 'real' && inputs.afterburner ? `, Afterburner ($\`c_p = ${cpAb.value}\\text{ ${cpAb.unit}}\`$, $\`\\gamma = ${result.gas.afterburner.gamma.toFixed(3)}\`$)` : ''}`,
     `- **Design Point:** $\`\\pi_c = ${inputs.piC}\`$, $\`T_{04} = ${tt4.value}\\text{ ${tt4.unit}}\`$${inputs.engineType === 'turbofan' ? `, $\`\\pi_f = ${inputs.piF}\`$, $\`B = ${inputs.bypassRatio}\`$` : ''}${inputs.afterburner ? `, $\`T_{07} = ${tt7.value}\\text{ ${tt7.unit}}\`$` : ''}`,
     ``,
   ];
@@ -190,15 +191,15 @@ export function buildCycleReportMarkdown(result: CycleResult, unit: UnitSystem):
       `## Performance Summary`,
       `| Metric | Value |`,
       `| :--- | :--- |`,
-      `| Specific Thrust (${inputs.engineType === 'turbofan' ? '$`F/\\dot{m}_0`$, total inlet air' : '$`F/\\dot{m}_a`$'}) | ${st.value} ${st.unit} |`,
+      `| Specific Thrust ($\`F/\\dot{m}_0\`$, total inlet air) | ${st.value} ${st.unit} |`,
     );
     if (inputs.engineType === 'turbofan') {
-      lines.push(`| Core-Normalized Thrust ($\`F/\\dot{m}_c\`$) | ${stCore.value} ${stCore.unit} |`);
+      lines.push(`| Core Specific Thrust ($\`F/\\dot{m}_c\`$) | ${stCore.value} ${stCore.unit} |`);
     }
     lines.push(
-      `| Specific Gross Thrust ($\`F_g/\\dot{m}_0\`$) | ${fg.value} ${fg.unit} |`,
+      `| Gross Specific Thrust ($\`F_g/\\dot{m}_0\`$) | ${fg.value} ${fg.unit} |`,
       `| TSFC | ${tsfc.value} ${tsfc.unit} |`,
-      `| Fuel-Air Ratio ($\`f_{\\text{total}}\`$, core basis) | ${p.fTotal.toFixed(5)} |`,
+      `| Total Fuel-Air Ratio ($\`f_{\\text{total}}\`$, core basis) | ${p.fTotal.toFixed(5)} |`,
       `| Thermal Efficiency ($\`\\eta_{th}\`$) | ${fmtPercent(p.etaTh, 2)} |`,
       `| Propulsive Efficiency ($\`\\eta_p\`$) | ${fmtPercent(p.etaP, 2)} |`,
       `| Overall Efficiency ($\`\\eta_o\`$) | ${fmtPercent(p.etaO, 2)} |`,
@@ -206,19 +207,21 @@ export function buildCycleReportMarkdown(result: CycleResult, unit: UnitSystem):
     );
   }
 
+  const tempUnit = unit === 'SI' ? 'K' : '°R';
+  const pressUnit = unit === 'SI' ? 'kPa' : 'psia';
   lines.push(
-    `## Station Table (Simplified SAE AS755 Subset)`,
-    `| Station | Component | $\`T_0\`$ (${unit === 'SI' ? 'K' : '°R'}) | $\`P_0\`$ (${unit === 'SI' ? 'kPa' : 'psia'}) | $\`T\`$ | $\`P\`$ | Mach | $\`\\Delta s\`$ [${entropyUnit}] |`,
-    `| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: |`,
+    `## Station Table (SAE AS755 Subset)`,
+    `| Station | Component | $\`T_0\`$ (${tempUnit}) | $\`P_0\`$ (${pressUnit}) | $\`T\`$ (${tempUnit}) | $\`P\`$ (${pressUnit}) | Mach | Step $\`\\Delta s\`$ (${entropyUnit}) | $\`s - s_a\`$ (${entropyUnit}) |`,
+    `| :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |`,
   );
   for (const s of stations) {
     lines.push(
-      `| **${s.id}** | ${s.component} | ${fmtTemp(s.T0, unit).value} | ${fmtPressure(s.P0, unit).value} | ${fmtTemp(s.T, unit).value} | ${fmtPressure(s.P, unit).value} | ${s.mach.toFixed(3)} | ${fmtEntropy(s.deltaS, unit, true).value} |`,
+      `| **${s.id}** | ${s.component} | ${fmtTemp(s.T0, unit).value} | ${fmtPressure(s.P0, unit).value} | ${fmtTemp(s.T, unit).value} | ${fmtPressure(s.P, unit).value} | ${s.mach.toFixed(3)} | ${fmtEntropy(s.deltaS, unit, true).value} | ${fmtEntropy(s.s, unit, true).value} |`,
     );
   }
   lines.push(
     ``,
-    `> *Note: Static $\`T\`$, $\`P\`$, and Mach numbers at internal stations (2, 13, 3, 4, 5, 7) are evaluated at nominal assumed duct Mach numbers and do not affect stagnation cycle performance.*`,
+    `> *Static $\`T\`$, $\`P\`$, and velocity at internal stations use nominal assumed duct Mach numbers and do not affect cycle performance.*`,
   );
 
   if (result.warnings.length > 0) {

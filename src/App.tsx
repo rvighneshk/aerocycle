@@ -21,6 +21,16 @@ import { exportCycleReport, type DisplayMode, type UnitSystem } from './utils/un
 
 type WorkspaceTab = 'analyzer' | 'trade-study';
 
+function formatWarning(message: string): string {
+  if (message === 'Core nozzle is choked (M₉ = 1) and underexpanded — pressure thrust included.') {
+    return 'Core nozzle choked (M₉ = 1), includes pressure thrust.';
+  }
+  if (message === 'Fan nozzle is choked (M₁₉ = 1) and underexpanded — pressure thrust included.') {
+    return 'Fan nozzle choked (M₁₉ = 1), includes pressure thrust.';
+  }
+  return message;
+}
+
 export default function App() {
   const [inputs, setInputs] = useState<EngineInputs>(() => createInputs());
   const [displayMode, setDisplayMode] = useState<DisplayMode>('real');
@@ -117,12 +127,12 @@ export default function App() {
           onChange={updateInputs}
         />
 
-        {/* Main Telemetry Workspace */}
+        {/* Main Workspace */}
         <main className="telemetry-grid flex-1 space-y-4 overflow-y-auto p-4 lg:h-[calc(100vh-53px)] lg:p-5">
-          {/* Workspace Mode Switcher + Live Status */}
+          {/* Workspace Tabs */}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div
-              className="inline-flex rounded-md border border-panel-border bg-panel p-0.5 text-xs font-semibold"
+              className="inline-flex rounded-md border border-panel-border bg-panel p-0.5 text-xs font-medium"
               role="tablist"
               aria-label="Workspace view"
             >
@@ -133,7 +143,7 @@ export default function App() {
                 onClick={() => setActiveTab('analyzer')}
                 className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 transition-colors ${
                   activeTab === 'analyzer'
-                    ? 'bg-cold/15 text-cold ring-1 ring-cold/40'
+                    ? 'bg-panel-elevated text-ink ring-1 ring-white/10'
                     : 'text-ink-muted hover:text-ink'
                 }`}
               >
@@ -147,26 +157,17 @@ export default function App() {
                 onClick={() => setActiveTab('trade-study')}
                 className={`inline-flex items-center gap-1.5 rounded px-3 py-1.5 transition-colors ${
                   activeTab === 'trade-study'
-                    ? 'bg-nominal/15 text-nominal ring-1 ring-nominal/40'
+                    ? 'bg-panel-elevated text-ink ring-1 ring-white/10'
                     : 'text-ink-muted hover:text-ink'
                 }`}
               >
                 <LineChart className="h-3.5 w-3.5" />
-                Parametric Trade Study
+                Trade Study
               </button>
-            </div>
-
-            <div className="tabular-telemetry flex items-center gap-2 text-[11px] text-ink-muted">
-              <span
-                className={`h-2 w-2 rounded-full ${
-                  primary.valid ? 'bg-nominal' : 'bg-afterburner'
-                }`}
-              />
-              <span>{primary.valid ? 'Solver Nominal' : 'Operating Point Invalid'}</span>
             </div>
           </div>
 
-          {/* Error / Warning Banners */}
+          {/* Error / Warning Banners (only shown when active) */}
           {primary.errors.length > 0 && (
             <div
               role="alert"
@@ -192,13 +193,13 @@ export default function App() {
               </span>
               {primary.warnings.map((w) => (
                 <span key={w} className="text-ink/90">
-                  {w}
+                  {formatWarning(w)}
                 </span>
               ))}
             </div>
           )}
 
-          {/* Top KPI Strip (always visible for immediate feedback) */}
+          {/* Top KPI Strip */}
           <KpiStrip
             primary={primary}
             idealRef={idealRef}
@@ -208,7 +209,7 @@ export default function App() {
 
           {activeTab === 'analyzer' ? (
             <>
-              {/* Center Visuals Grid: Interactive Cutaway + Live T-s Diagram */}
+              {/* Center Visuals Grid: Cutaway + T-s Diagram */}
               <section className="grid grid-cols-1 gap-4 xl:grid-cols-2">
                 <EngineCutaway
                   result={primary}
@@ -227,7 +228,7 @@ export default function App() {
                 />
               </section>
 
-              {/* Bottom Panel: Station-by-Station LaTeX Derivation Inspector */}
+              {/* Bottom Panel: Station Inspector */}
               <StationInspector
                 result={primary}
                 selectedStation={effectiveStation}

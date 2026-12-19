@@ -8,3 +8,18 @@ coverage
 .idea
 .vscode/*
 !.vscode/extensions.json
+
+# Python
+__pycache__/
+*.py[cod]
+
+# TypeScript build info
+*.tsbuildinfo
+
+# Windows
+Thumbs.db
+
+# Env files
+.env
+.env.*
+!.env.example

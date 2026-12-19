@@ -8,7 +8,6 @@ import {
   type DisplayMode,
   type UnitSystem,
 } from '../utils/units';
-import { MathFormula } from './MathFormula';
 
 interface BraytonChartProps {
   primary: CycleResult;
@@ -21,7 +20,7 @@ interface BraytonChartProps {
 
 const W = 560;
 const H = 260;
-const PAD = { top: 18, right: 24, bottom: 38, left: 56 };
+const PAD = { top: 20, right: 24, bottom: 38, left: 56 };
 const PW = W - PAD.left - PAD.right;
 const PH = H - PAD.top - PAD.bottom;
 
@@ -56,6 +55,45 @@ function polylinePath(pts: TsCoordinate[], sx: (s: number) => number, sy: (T: nu
     .join(' ');
 }
 
+interface LabelPos {
+  dx: number;
+  dy: number;
+  anchor: 'start' | 'middle' | 'end';
+}
+
+function stationLabelOffset(
+  id: StationId,
+  isTurbofan: boolean,
+  afterburner: boolean,
+  nearAmbient: boolean,
+): LabelPos {
+  switch (id) {
+    case '0':
+      // Left of node 0 with clearance beyond the active ring and above 'a'
+      return { dx: -12, dy: nearAmbient ? -6 : -3, anchor: 'end' };
+    case '2':
+      // In turbofan mode, place '2' cleanly below the origin cluster so it never collides with '19' or '13'.
+      // In turbojet mode, place '2' far enough right to clear node 0's highlight ring and the Ideal vertical leg.
+      return isTurbofan
+        ? { dx: 1, dy: 16, anchor: 'middle' }
+        : { dx: 13, dy: 4, anchor: 'start' };
+    case '13':
+      return { dx: 10, dy: -8, anchor: 'start' };
+    case '3':
+      return { dx: -7, dy: -5, anchor: 'end' };
+    case '4':
+      return { dx: 0, dy: -9, anchor: 'middle' };
+    case '5':
+      return afterburner ? { dx: -7, dy: 11, anchor: 'end' } : { dx: 8, dy: -4, anchor: 'start' };
+    case '7':
+      return { dx: 0, dy: -9, anchor: 'middle' };
+    case '9':
+      return { dx: 7, dy: 10, anchor: 'start' };
+    case '19':
+      return { dx: 11, dy: 9, anchor: 'start' };
+  }
+}
+
 export function BraytonChart({
   primary,
   idealRef,
@@ -69,6 +107,7 @@ export function BraytonChart({
 
   const tsPrimary = primary.ts;
   const tsIdeal = displayMode === 'compare' ? idealRef?.ts ?? null : null;
+  const isTurbofan = primary.engineType === 'turbofan';
 
   const domain = useMemo(() => {
     if (!tsPrimary) return { sMin: -50, sMax: 1000, TMin: 200, TMax: 1600 };
@@ -76,7 +115,7 @@ export function BraytonChart({
     const sMax = tsIdeal ? Math.max(tsPrimary.bounds.sMax, tsIdeal.bounds.sMax) : tsPrimary.bounds.sMax;
     const TMinRaw = tsIdeal ? Math.min(tsPrimary.bounds.TMin, tsIdeal.bounds.TMin) : tsPrimary.bounds.TMin;
     const TMaxRaw = tsIdeal ? Math.max(tsPrimary.bounds.TMax, tsIdeal.bounds.TMax) : tsPrimary.bounds.TMax;
-    const tPad = Math.max(40, (TMaxRaw - TMinRaw) * 0.1);
+    const tPad = Math.max(40, (TMaxRaw - TMinRaw) * 0.14);
     return {
       sMin,
       sMax: Math.max(sMax, sMin + 50),
@@ -92,19 +131,19 @@ export function BraytonChart({
   const tTicks = useMemo(() => niceTicks(domain.TMin, domain.TMax, 5), [domain.TMin, domain.TMax]);
 
   const hoveredStation: Station | null = hoveredId ? primary.stationMap[hoveredId] ?? null : null;
+  const ambY = sy(primary.ambient.T);
+  const entropyUnit = unitSystem === 'SI' ? 'J/(kg·K)' : 'Btu/(lbm·°R)';
 
   return (
     <div className="flex flex-col justify-between rounded-lg border border-panel-border bg-panel p-4">
       {/* Header + Legend */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <h2 className="text-xs font-semibold tracking-wider text-ink">
-            <span className="uppercase">Brayton Cycle</span>{' '}
-            <MathFormula tex="T\text{-}s" className="normal-case" />{' '}
-            <span className="uppercase">Diagram</span>
+        <div className="flex items-baseline gap-2">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-ink">
+            <span className="normal-case">T–s</span> Diagram
           </h2>
-          <span className="rounded border border-panel-border bg-obsidian px-1.5 py-0.5 font-mono text-[10px] uppercase text-ink-muted">
-            {displayMode === 'compare' ? 'Real + Ideal' : displayMode}
+          <span className="text-[11px] text-ink-muted">
+            {displayMode === 'compare' ? 'Real vs. Ideal' : displayMode === 'ideal' ? 'Ideal' : 'Real'}
           </span>
         </div>
 
@@ -130,7 +169,7 @@ export function BraytonChart({
             onClick={() => setShowIsobars((v) => !v)}
             className={`rounded border px-1.5 py-0.5 font-mono text-[10px] transition-colors ${
               showIsobars
-                ? 'border-panel-border bg-obsidian text-ink'
+                ? 'border-panel-border bg-panel-elevated text-ink'
                 : 'border-panel-border bg-transparent text-ink-muted hover:text-ink'
             }`}
           >
@@ -140,10 +179,10 @@ export function BraytonChart({
       </div>
 
       {/* Plot Canvas */}
-      <div className="relative my-2 overflow-hidden rounded-md border border-panel-border bg-obsidian/90">
+      <div className="relative my-2 overflow-hidden rounded-md border border-panel-border bg-obsidian">
         {!tsPrimary ? (
           <div className="flex h-[240px] items-center justify-center text-xs text-ink-muted">
-            Adjust parameters to a valid operating point to plot the Brayton cycle.
+            Adjust parameters to a valid operating point to plot the cycle.
           </div>
         ) : (
           <svg
@@ -156,22 +195,15 @@ export function BraytonChart({
               <clipPath id="tsPlotClip">
                 <rect x={PAD.left} y={PAD.top} width={PW} height={PH} />
               </clipPath>
-              <filter id="tsGlow" x="-15%" y="-15%" width="130%" height="130%">
-                <feGaussianBlur stdDeviation="2.2" result="blur" />
-                <feMerge>
-                  <feMergeNode in="blur" />
-                  <feMergeNode in="SourceGraphic" />
-                </feMerge>
-              </filter>
             </defs>
 
             {/* Gridlines */}
             <g stroke="#1F2937" strokeWidth="1">
               {tTicks.map((t) => (
-                <line key={`gt-${t}`} x1={PAD.left} y1={sy(t)} x2={PAD.left + PW} y2={sy(t)} opacity="0.6" />
+                <line key={`gt-${t}`} x1={PAD.left} y1={sy(t)} x2={PAD.left + PW} y2={sy(t)} opacity="0.55" />
               ))}
               {sTicks.map((s) => (
-                <line key={`gs-${s}`} x1={sx(s)} y1={PAD.top} x2={sx(s)} y2={PAD.top + PH} opacity="0.45" />
+                <line key={`gs-${s}`} x1={sx(s)} y1={PAD.top} x2={sx(s)} y2={PAD.top + PH} opacity="0.4" />
               ))}
             </g>
 
@@ -199,9 +231,9 @@ export function BraytonChart({
                   d={polylinePath(tsIdeal.core.points, sx, sy)}
                   fill="none"
                   stroke="#A78BFA"
-                  strokeWidth="1.6"
+                  strokeWidth="1.5"
                   strokeDasharray="5 4"
-                  opacity="0.82"
+                  opacity="0.85"
                 />
                 {tsIdeal.bypass && (
                   <path
@@ -224,13 +256,13 @@ export function BraytonChart({
                   fill="none"
                   stroke="#38BDF8"
                   strokeWidth="1.8"
-                  opacity="0.78"
+                  opacity="0.85"
                 />
               </g>
             )}
 
-            {/* Primary Core Cycle Segments */}
-            <g clipPath="url(#tsPlotClip)" filter="url(#tsGlow)">
+            {/* Primary Core Cycle Segments (flat, crisp) */}
+            <g clipPath="url(#tsPlotClip)">
               {tsPrimary.core.segments.map((seg) => {
                 const isReject = seg.process.toLowerCase().includes('rejection');
                 return (
@@ -239,9 +271,9 @@ export function BraytonChart({
                     d={polylinePath(seg.points, sx, sy)}
                     fill="none"
                     stroke={segmentColor(seg.process)}
-                    strokeWidth={isReject ? 1.5 : 2.4}
+                    strokeWidth={isReject ? 1.4 : 2.1}
                     strokeDasharray={isReject ? '4 4' : undefined}
-                    opacity={isReject ? 0.65 : 0.98}
+                    opacity={isReject ? 0.6 : 0.95}
                   />
                 );
               })}
@@ -282,7 +314,7 @@ export function BraytonChart({
               fontSize="10"
               fill="#9CA3AF"
             >
-              Specific Entropy Δs [{unitSystem === 'SI' ? 'J/(kg·K)' : 'Btu/(lbm·°R)'}]
+              Specific Entropy s − sₐ ({entropyUnit})
             </text>
             <text
               x={14}
@@ -298,12 +330,14 @@ export function BraytonChart({
 
             {/* Ambient reference point 'a' */}
             <g>
-              <circle cx={sx(0)} cy={sy(primary.ambient.T)} r="3.5" fill="#38BDF8" stroke="#0B0F17" strokeWidth="1.2" />
+              <circle cx={sx(0)} cy={ambY} r="3.2" fill="#38BDF8" stroke="#0B0F17" strokeWidth="1.2" />
               <text
-                x={sx(0) - 8}
-                y={sy(primary.ambient.T) + 12}
+                x={sx(0) - 10}
+                y={ambY + 15}
+                textAnchor="end"
                 fontFamily="JetBrains Mono, monospace"
                 fontSize="10"
+                fontWeight="600"
                 fill="#38BDF8"
               >
                 a
@@ -326,6 +360,8 @@ export function BraytonChart({
                       : st.id === '3'
                         ? '#F59E0B'
                         : '#38BDF8';
+              const nearAmbient = Math.abs(ambY - cy) < 12;
+              const lbl = stationLabelOffset(st.id, isTurbofan, primary.afterburner, nearAmbient);
 
               return (
                 <g
@@ -336,19 +372,28 @@ export function BraytonChart({
                   onMouseLeave={() => setHoveredId(null)}
                 >
                   {(active || hovered) && (
-                    <circle cx={cx} cy={cy} r="9" fill={color} fillOpacity="0.2" stroke={color} strokeWidth="1.2" />
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r="7.5"
+                      fill="none"
+                      stroke={color}
+                      strokeWidth="1.2"
+                      opacity="0.75"
+                    />
                   )}
                   <circle
                     cx={cx}
                     cy={cy}
-                    r={active ? 4.8 : 3.8}
+                    r={active ? 4.4 : 3.5}
                     fill={active ? color : '#0B0F17'}
                     stroke={color}
-                    strokeWidth="2"
+                    strokeWidth="1.8"
                   />
                   <text
-                    x={cx + 7}
-                    y={cy - 6}
+                    x={cx + lbl.dx}
+                    y={cy + lbl.dy}
+                    textAnchor={lbl.anchor}
                     fontFamily="JetBrains Mono, monospace"
                     fontSize="10"
                     fontWeight="600"
@@ -362,28 +407,28 @@ export function BraytonChart({
           </svg>
         )}
 
-        {/* Hover Telemetry Tooltip */}
+        {/* Hover Tooltip */}
         {hoveredStation && (
-          <div className="tabular-telemetry pointer-events-none absolute top-2 right-2 rounded-md border border-panel-border bg-panel/95 px-2.5 py-2 text-[11px] shadow-lg backdrop-blur">
+          <div className="tabular-telemetry pointer-events-none absolute top-2 right-2 rounded-md border border-panel-border bg-panel/95 px-2.5 py-2 text-[11px]">
             <div className="font-sans font-semibold text-ink">
               Station {hoveredStation.id} · {hoveredStation.component}
             </div>
             <div className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-ink-muted">
               <span>
-                T₀: <strong className="text-ink">{fmtTemp(hoveredStation.T0, unitSystem, 1).value}</strong>{' '}
+                T<sub>0</sub>: <strong className="text-ink">{fmtTemp(hoveredStation.T0, unitSystem, 1).value}</strong>{' '}
                 {unitSystem === 'SI' ? 'K' : '°R'}
               </span>
               <span>
-                P₀: <strong className="text-ink">{fmtPressure(hoveredStation.P0, unitSystem, 2).value}</strong>{' '}
+                P<sub>0</sub>: <strong className="text-ink">{fmtPressure(hoveredStation.P0, unitSystem, 2).value}</strong>{' '}
                 {unitSystem === 'SI' ? 'kPa' : 'psia'}
               </span>
               <span>
-                s: <strong className="text-ink">{fmtEntropy(hoveredStation.s, unitSystem).value}</strong>{' '}
-                {unitSystem === 'SI' ? 'J/kg·K' : 'Btu/lbm·°R'}
+                s − s<sub>a</sub>: <strong className="text-ink">{fmtEntropy(hoveredStation.s, unitSystem).value}</strong>{' '}
+                {entropyUnit}
               </span>
               <span>
-                Δs:{' '}
-                <strong className={hoveredStation.deltaS > 1e-3 ? 'text-combustion' : 'text-nominal'}>
+                Step Δs:{' '}
+                <strong className={hoveredStation.deltaS > 1e-3 ? 'text-combustion' : 'text-ink'}>
                   {fmtEntropy(hoveredStation.deltaS, unitSystem, true).value}
                 </strong>
               </span>
@@ -394,12 +439,10 @@ export function BraytonChart({
 
       {/* Footer note */}
       <div className="tabular-telemetry flex flex-wrap items-center justify-between gap-2 text-[11px] text-ink-muted">
-        <span>
-          {displayMode === 'compare'
-            ? 'Irreversibility tilts compression/expansion legs rightward (Δs_irr > 0); distinct hot-gas c_p shifts combustor Δs and leaves Real core open at ST 9'
-            : tsPrimary?.isOpenCycle
-              ? 'Open-cycle gas path terminates at ST 9 (piecewise zone-constant c_p)'
-              : 'Hover or click station nodes to inspect thermodynamic state'}
+        <span className="font-sans">
+          {tsPrimary?.isOpenCycle
+            ? 'Cycle ends at St 9 (different cₚ in cold vs. hot zones)'
+            : 'Hover or click a station node to inspect'}
         </span>
         {tsPrimary && (
           <span>

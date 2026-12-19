@@ -2,7 +2,7 @@
   "name": "aerocycle",
   "private": true,
   "version": "0.1.0",
-  "description": "AeroCycle — Interactive Jet Propulsion & Brayton Cycle Simulator",
+  "description": "Browser-based gas turbine cycle analyzer and Brayton T-s visualizer for turbojets and turbofans.",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0 --port 5173",

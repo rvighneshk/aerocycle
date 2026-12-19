@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { CycleResult } from '../engine';
 import {
   BTULBM_PER_JKG,
@@ -21,27 +22,25 @@ interface KpiCardProps {
   tex: string;
   value: string;
   unit?: string;
-  sublabel?: string;
-  accentClass: string;
+  sublabel?: ReactNode;
   idealOverlay?: string;
 }
 
-function KpiCard({ label, tex, value, unit, sublabel, accentClass, idealOverlay }: KpiCardProps) {
+function KpiCard({ label, tex, value, unit, sublabel, idealOverlay }: KpiCardProps) {
   return (
-    <div className="relative overflow-hidden rounded-lg border border-panel-border bg-panel px-3.5 py-3">
-      <div className={`absolute inset-x-0 top-0 h-[2px] ${accentClass}`} />
+    <div className="rounded-lg border border-panel-border bg-panel px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
         <span className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">{label}</span>
         <MathFormula tex={tex} className="text-xs text-ink-muted" />
       </div>
       <div className="tabular-telemetry mt-1.5 flex items-baseline gap-1.5">
-        <span className="text-2xl font-semibold tracking-tight text-ink">{value}</span>
-        {unit && <span className="text-xs font-normal text-ink-muted">{unit}</span>}
+        <span className="text-xl font-semibold tracking-tight text-ink 2xl:text-2xl">{value}</span>
+        {unit && <span className="text-[11px] font-normal text-ink-muted">{unit}</span>}
       </div>
       <div className="tabular-telemetry mt-1 flex min-h-[16px] items-center justify-between gap-2 text-[11px] text-ink-muted">
         <span className="truncate">{sublabel ?? '\u00A0'}</span>
         {idealOverlay && (
-          <span className="shrink-0 rounded bg-obsidian px-1.5 py-0.5 text-[10px] text-cold">
+          <span className="shrink-0 text-[10px] text-cold">
             Ideal: {idealOverlay}
           </span>
         )}
@@ -53,13 +52,18 @@ function KpiCard({ label, tex, value, unit, sublabel, accentClass, idealOverlay 
 export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStripProps) {
   const p = primary.performance;
   const ip = displayMode === 'compare' ? idealRef?.performance ?? null : null;
+  const isTurbofan = primary.engineType === 'turbofan';
 
-  const thrust = p ? fmtSpecificThrust(p.specificThrust, unitSystem) : { value: '—', unit: unitSystem === 'SI' ? 'N·s/kg' : 'lbf/(lbm/s)' };
+  const thrust = p
+    ? fmtSpecificThrust(p.specificThrust, unitSystem)
+    : { value: '—', unit: unitSystem === 'SI' ? 'N·s/kg' : 'lbf/(lbm/s)' };
   const thrustCore =
-    p && primary.engineType === 'turbofan'
+    p && isTurbofan
       ? fmtSpecificThrust(p.specificThrustCore, unitSystem)
       : null;
-  const tsfc = p ? fmtTsfc(p.tsfc, unitSystem) : { value: '—', unit: unitSystem === 'SI' ? 'mg/(N·s)' : 'lbm/(lbf·h)' };
+  const tsfc = p
+    ? fmtTsfc(p.tsfc, unitSystem)
+    : { value: '—', unit: unitSystem === 'SI' ? 'mg/(N·s)' : 'lbm/(lbf·h)' };
 
   const idealThrust = ip ? fmtSpecificThrust(ip.specificThrust, unitSystem).value : undefined;
   const idealTsfc = ip ? fmtTsfc(ip.tsfc, unitSystem).value : undefined;
@@ -67,21 +71,20 @@ export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStri
   return (
     <section
       aria-label="Key performance indicators"
-      className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5"
+      className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-5"
     >
       <KpiCard
         label="Specific Thrust"
-        tex={primary.engineType === 'turbofan' ? 'F/\\dot{m}_0' : 'F/\\dot{m}_a'}
+        tex="F/\dot{m}_0"
         value={thrust.value}
         unit={thrust.unit}
         sublabel={
           thrustCore
-            ? `Core basis: ${thrustCore.value} ${thrustCore.unit}`
+            ? `Core: ${thrustCore.value} ${thrustCore.unit}`
             : p && p.pressureThrust > 0
-              ? `Incl. ${fmtSpecificThrust(p.pressureThrust, unitSystem).value} press.`
+              ? `+${fmtSpecificThrust(p.pressureThrust, unitSystem).value} from pressure`
               : 'Total inlet air basis'
         }
-        accentClass="bg-cold"
         idealOverlay={idealThrust}
       />
 
@@ -90,8 +93,16 @@ export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStri
         tex="S"
         value={tsfc.value}
         unit={tsfc.unit}
-        sublabel={p ? `f_tot = ${p.fTotal.toFixed(4)}` : 'Fuel flow / thrust'}
-        accentClass="bg-compression"
+        sublabel={
+          p ? (
+            <>
+              f<sub>tot</sub> = {p.fTotal.toFixed(4)}
+              {isTurbofan ? ' (core)' : ''}
+            </>
+          ) : (
+            'Fuel flow / thrust'
+          )
+        }
         idealOverlay={idealTsfc}
       />
 
@@ -100,13 +111,22 @@ export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStri
         tex="\eta_{th}"
         value={p ? fmtPercent(p.etaTh) : '—'}
         sublabel={
-          p
-            ? unitSystem === 'Imperial'
-              ? `P_jet = ${(p.propulsivePower * BTULBM_PER_JKG).toFixed(0)} Btu/lbm`
-              : `P_jet = ${(p.propulsivePower / 1000).toFixed(0)} kJ/kg`
-            : 'Jet power / energy in'
+          p ? (
+            unitSystem === 'Imperial' ? (
+              <>
+                p<sub>jet</sub> = {(p.propulsivePower * BTULBM_PER_JKG).toFixed(0)} Btu/lbm
+                {isTurbofan ? ' (core)' : ''}
+              </>
+            ) : (
+              <>
+                p<sub>jet</sub> = {(p.propulsivePower / 1000).toFixed(0)} kJ/kg
+                {isTurbofan ? ' (core)' : ''}
+              </>
+            )
+          ) : (
+            'Jet power / energy in'
+          )
         }
-        accentClass="bg-combustion"
         idealOverlay={ip ? fmtPercent(ip.etaTh) : undefined}
       />
 
@@ -123,7 +143,6 @@ export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStri
                 : 'Thrust power / jet power'
             : 'Thrust power / jet power'
         }
-        accentClass="bg-afterburner"
         idealOverlay={ip ? fmtPercent(ip.etaP) : undefined}
       />
 
@@ -131,8 +150,17 @@ export function KpiStrip({ primary, idealRef, displayMode, unitSystem }: KpiStri
         label="Overall Eff."
         tex="\eta_o"
         value={p ? fmtPercent(p.etaO) : '—'}
-        sublabel={displayMode === 'compare' ? 'Ideal: P₉=Pₐ & uniform c_p' : 'η_th × η_p'}
-        accentClass="bg-nominal"
+        sublabel={
+          displayMode === 'compare' ? (
+            <>
+              Ideal: P<sub>9</sub> = P<sub>a</sub>, uniform c<sub>p</sub>
+            </>
+          ) : (
+            <>
+              η<sub>th</sub> × η<sub>p</sub>
+            </>
+          )
+        }
         idealOverlay={ip ? fmtPercent(ip.etaO) : undefined}
       />
     </section>
