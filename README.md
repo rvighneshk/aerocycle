@@ -20,7 +20,7 @@
 
 I built this while taking my Year 3 propulsion course to check hand calculations and actually see how gas turbine cycles respond when you change flight conditions, pressure ratios, or component losses, instead of repeatedly grinding through tables by hand.
 
-Try it directly at **[AeroCycle Live App](https://rvighneshk.github.io/aerocycle/)** · [Equations](./docs/ENGINEERING_MODEL.md) · [Validation](./docs/VALIDATION.md) · [Limitations](./docs/LIMITATIONS.md)
+Try it directly at **[Live App](https://rvighneshk.github.io/aerocycle/)** · [Equations](./docs/ENGINEERING_MODEL.md) · [Validation](./docs/VALIDATION.md) · [Limitations](./docs/LIMITATIONS.md)
 
 > [!IMPORTANT]
 > AeroCycle is a **1D design-point ("rubber-engine")** simulator meant for coursework and preliminary trade studies. Every slider move or sweep point sizes a new engine at that condition. It does not model fixed-geometry off-design matching, compressor/turbine maps, blade cooling, bleed air, or installation drag. See [docs/LIMITATIONS.md](./docs/LIMITATIONS.md) for the full list of assumptions.
